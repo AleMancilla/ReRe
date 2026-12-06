@@ -17,9 +17,10 @@ final class Recorder: ObservableObject {
     @Published private(set) var lastSystemAudio: Date?
     @Published private(set) var lastMicrophoneAudio: Date?
     @Published private(set) var activeFile: URL?
-    @Published private(set) var notes: [RecordingNote] = []
+    @Published private(set) var notes: [TimedText] = []
     @Published private(set) var notesError: String?
     @Published var noteDraft = ""
+    let transcript = LiveTranscript()
 
     var isRecording: Bool {
         if case .recording = phase { return true }
@@ -120,6 +121,9 @@ final class Recorder: ObservableObject {
             let stream = SCStream(filter: filter, configuration: config, delegate: delegate)
             try stream.addStreamOutput(delegate, type: .audio, sampleHandlerQueue: delegate.audioQueue)
             try stream.addStreamOutput(delegate, type: .microphone, sampleHandlerQueue: delegate.audioQueue)
+            if transcript.isReady {
+                try stream.addStreamOutput(delegate, type: .screen, sampleHandlerQueue: delegate.audioQueue)
+            }
 
             let outputConfig = SCRecordingOutputConfiguration()
             outputConfig.outputURL = file
@@ -127,6 +131,7 @@ final class Recorder: ObservableObject {
             outputConfig.videoCodecType = .h264
             let output = SCRecordingOutput(configuration: outputConfig, delegate: delegate)
             try stream.addRecordingOutput(output)
+            delegate.transcript = transcript.begin(for: RecordingFiles(video: file))
             session = Session(id: id, stream: stream, output: output, delegate: delegate, file: file,
                               microphoneID: microphone.uniqueID)
             activeFile = file
@@ -152,11 +157,11 @@ final class Recorder: ObservableObject {
         let seconds = recordedSeconds.isFinite && recordedSeconds >= 0
             ? recordedSeconds
             : max(0, Date.now.timeIntervalSince(start))
-        let note = RecordingNote(id: UUID(), seconds: max(seconds, notes.last?.seconds ?? 0),
+        let note = TimedText(id: UUID(), seconds: max(seconds, notes.last?.seconds ?? 0),
                                  text: noteDraft.trimmingCharacters(in: .whitespacesAndNewlines))
         let updated = notes + [note]
         do {
-            try RecordingFiles(video: session.file).writeNotes(updated)
+            try RecordingFiles(video: session.file).write(updated, to: .notes)
             notes = updated
             noteDraft = ""
             notesError = nil
@@ -212,6 +217,8 @@ final class Recorder: ObservableObject {
             if stopStream {
                 try? await session.stream.stopCapture()
             }
+            await session.delegate.finishTranscript()
+            transcript.didFinish()
             lastFile = session.file
             let asset = AVURLAsset(url: session.file)
             do {
@@ -267,6 +274,8 @@ final class Recorder: ObservableObject {
         watchdog?.cancel()
         phase = .saving
         try? await session.stream.stopCapture()
+        await session.delegate.finishTranscript()
+        transcript.didFinish()
         message = detail
         if FileManager.default.fileExists(atPath: session.file.path) {
             lastFile = session.file
@@ -334,6 +343,8 @@ private final class CaptureDelegate: NSObject, SCRecordingOutputDelegate, SCStre
     }
 
     let audioQueue = DispatchQueue(label: "grabadora.audio-indicators")
+    // Set before startCapture, then read only to forward audio until the capture ends.
+    var transcript: (any TranscriptCapture)?
     private let send: @Sendable (Event) -> Void
     private var lastUpdate: [AudioSource: Date] = [:]
 
@@ -359,11 +370,22 @@ private final class CaptureDelegate: NSObject, SCRecordingOutputDelegate, SCStre
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard sampleBuffer.isValid, sampleBuffer.numSamples > 0 else { return }
+        if type == .screen {
+            if sampleBuffer.imageBuffer != nil {
+                transcript?.startVideo(at: sampleBuffer.presentationTimeStamp)
+            }
+            return
+        }
+        transcript?.appendAudio(sampleBuffer, microphone: type == .microphone)
         let source: AudioSource = type == .microphone ? .microphone : .system
         let now = Date()
         // ScreenCaptureKit delivers both audio outputs on audioQueue.
         if let previous = lastUpdate[source], now.timeIntervalSince(previous) < 0.5 { return }
         lastUpdate[source] = now
         send(.audio(source, now))
+    }
+
+    func finishTranscript() async {
+        await transcript?.finish(on: audioQueue)
     }
 }

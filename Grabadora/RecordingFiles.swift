@@ -1,32 +1,42 @@
 import Foundation
 
-struct RecordingNote: Codable, Identifiable {
+struct TimedText: Codable, Identifiable, Sendable {
     let id: UUID
     let seconds: TimeInterval
     let text: String
 }
 
 struct RecordingFiles: Identifiable {
+    enum TextTrack: String, CaseIterable {
+        case notes, transcript
+
+        var title: String { self == .notes ? "Notas" : "Transcripción" }
+        var emptyMessage: String {
+            self == .notes ? "Esta grabación no tiene notas." : "Esta grabación no tiene transcripción."
+        }
+    }
+
     let video: URL
     var id: URL { video }
     var title: String { video.deletingPathExtension().lastPathComponent }
-    var notesURL: URL { video.deletingPathExtension().appendingPathExtension("notes.json") }
-
-    func readNotes() throws -> [RecordingNote] {
+    func read(_ track: TextTrack) throws -> [TimedText] {
         let data: Data
         do {
-            data = try Data(contentsOf: notesURL)
+            data = try Data(contentsOf: textURL(for: track))
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-            // Older recordings and recordings without notes have no companion file.
             return []
         }
-        return try JSONDecoder().decode([RecordingNote].self, from: data)
+        return try JSONDecoder().decode([TimedText].self, from: data)
     }
 
-    func writeNotes(_ notes: [RecordingNote]) throws {
+    func write(_ entries: [TimedText], to track: TextTrack) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(notes).write(to: notesURL, options: .atomic)
+        try encoder.encode(entries).write(to: textURL(for: track), options: .atomic)
+    }
+
+    private func textURL(for track: TextTrack) -> URL {
+        video.deletingPathExtension().appendingPathExtension("\(track.rawValue).json")
     }
 
     static func list(in folder: URL, excluding activeFile: URL?) throws -> [RecordingFiles] {

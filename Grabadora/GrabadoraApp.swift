@@ -8,7 +8,7 @@ struct GrabadoraApp: App {
 
     var body: some Scene {
         Window("Grabadora", id: "grabadora") {
-            RecorderView(recorder: appDelegate.recorder)
+            RecorderView(recorder: appDelegate.recorder, transcript: appDelegate.recorder.transcript)
         }
         .windowResizability(.contentSize)
 
@@ -26,6 +26,16 @@ struct GrabadoraApp: App {
             HistoryView(recorder: appDelegate.recorder)
         }
         .defaultSize(width: 1000, height: 560)
+
+        Window("Transcripción en vivo", id: "transcripcion") {
+            TranscriptView(transcript: appDelegate.recorder.transcript)
+        }
+        .defaultSize(width: 440, height: 270)
+        .defaultWindowPlacement { _, context in
+            let bounds = context.defaultDisplay.visibleRect
+            return WindowPlacement(CGPoint(x: bounds.minX + 24, y: bounds.minY + 48),
+                                   size: CGSize(width: 440, height: 270))
+        }
     }
 }
 
@@ -53,6 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 struct RecorderView: View {
     @ObservedObject var recorder: Recorder
+    @ObservedObject var transcript: LiveTranscript
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -84,6 +95,23 @@ struct RecorderView: View {
                 .accessibilityElement(children: .contain)
             }
 
+            if #available(macOS 26, *) {
+                Picker("Transcripción", selection: $transcript.language) {
+                    ForEach(TranscriptLanguage.allCases, id: \.self) { language in
+                        Text(language.title).tag(language)
+                    }
+                }
+                .disabled(recorder.phase.isBusy)
+                .onChange(of: transcript.language) { _, language in transcript.prepare(language) }
+
+                if let status = transcript.status, !recorder.isRecording {
+                    Text(status)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
             if let message = recorder.message {
                 Label(message, systemImage: "exclamationmark.circle")
                     .font(.callout)
@@ -103,6 +131,7 @@ struct RecorderView: View {
                 case .idle:
                     Button("Grabar", systemImage: "record.circle") { recorder.chooseScreen() }
                         .buttonStyle(.borderedProminent)
+                        .disabled(transcript.preparing)
                 case .choosingScreen:
                     progress("Elige una pantalla…")
                 case .preparing:
@@ -117,8 +146,13 @@ struct RecorderView: View {
             }
 
             if recorder.isRecording {
-                Button("Notas", systemImage: "note.text") { openWindow(id: "notas") }
-                    .buttonStyle(.link)
+                HStack(spacing: 16) {
+                    Button("Notas", systemImage: "note.text") { openWindow(id: "notas") }
+                    if transcript.isActive {
+                        Button("Transcripción", systemImage: "captions.bubble") { openWindow(id: "transcripcion") }
+                    }
+                }
+                .buttonStyle(.link)
             } else if recorder.phase == .idle, let file = recorder.lastFile {
                 Button {
                     NSWorkspace.shared.activateFileViewerSelecting([file])
@@ -131,7 +165,10 @@ struct RecorderView: View {
         .padding(24)
         .frame(width: 420)
         .onChange(of: recorder.isRecording) { _, isRecording in
-            if isRecording { openWindow(id: "notas") }
+            if isRecording {
+                if transcript.isActive { openWindow(id: "transcripcion") }
+                openWindow(id: "notas")
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasDisconnectedNotification)
             .receive(on: RunLoop.main)) { notification in

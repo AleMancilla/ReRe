@@ -15,7 +15,7 @@ struct NotesView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
                         ForEach(recorder.notes) { note in
-                            NoteRow(note: note)
+                            TimedTextRow(entry: note)
                                 .textSelection(.enabled)
                                 .id(note.id)
                         }
@@ -61,15 +61,15 @@ struct NotesView: View {
     }
 }
 
-struct NoteRow: View {
-    let note: RecordingNote
+struct TimedTextRow: View {
+    let entry: TimedText
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(recordingTimestamp(note.seconds))
+            Text(recordingTimestamp(entry.seconds))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
-            Text(note.text)
+            Text(entry.text)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }

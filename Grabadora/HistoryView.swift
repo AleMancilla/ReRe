@@ -85,15 +85,21 @@ private struct RecordingPlayer: View {
             .frame(minWidth: 300)
 
             VStack(alignment: .leading, spacing: 10) {
-                Text("Notas").font(.headline)
-                if let notesError = playback.notesError {
-                    Label(notesError, systemImage: "exclamationmark.circle")
+                Picker("Texto de la grabación", selection: $playback.track) {
+                    ForEach(RecordingFiles.TextTrack.allCases, id: \.self) { track in
+                        Text(track.title).tag(track)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                if let error = playback.textError {
+                    Label(error, systemImage: "exclamationmark.circle")
                         .foregroundStyle(.secondary)
-                } else if playback.notes.isEmpty {
-                    Text("Esta grabación no tiene notas.")
+                } else if playback.entries.isEmpty {
+                    Text(playback.track.emptyMessage)
                         .foregroundStyle(.secondary)
                 } else {
-                    noteList
+                    textList
                 }
                 Spacer(minLength: 0)
             }
@@ -101,38 +107,39 @@ private struct RecordingPlayer: View {
             .frame(minWidth: 220, idealWidth: 300, alignment: .topLeading)
         }
         .onAppear {
-            playback.readNotes(from: files)
+            playback.readText(from: files)
             playback.observe()
         }
+        .onChange(of: playback.track) { _, _ in playback.readText(from: files) }
         .onDisappear { playback.stopObserving() }
     }
 
-    private var noteList: some View {
-        let currentNote = playback.notes.last { $0.seconds <= playback.seconds }?.id
+    private var textList: some View {
+        let currentEntry = playback.entries.last { $0.seconds <= playback.seconds }?.id
         return ScrollViewReader { scroll in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
-                    ForEach(playback.notes) { note in
+                    ForEach(playback.entries) { entry in
                         Button {
-                            playback.seek(to: note.seconds)
+                            playback.seek(to: entry.seconds)
                         } label: {
-                            NoteRow(note: note)
+                            TimedTextRow(entry: entry)
                                 .padding(8)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(Rectangle())
                                 .background {
-                                    if currentNote == note.id {
+                                    if currentEntry == entry.id {
                                         RoundedRectangle(cornerRadius: 7).fill(Color.accentColor.opacity(0.14))
                                     }
                                 }
                         }
                         .buttonStyle(.plain)
-                        .help("Ir a \(recordingTimestamp(note.seconds))")
-                        .id(note.id)
+                        .help("Ir a \(recordingTimestamp(entry.seconds))")
+                        .id(entry.id)
                     }
                 }
             }
-            .onChange(of: currentNote) { _, id in
+            .onChange(of: currentEntry) { _, id in
                 if let id { scroll.scrollTo(id, anchor: .center) }
             }
         }
@@ -163,21 +170,22 @@ private struct PlayerView: NSViewRepresentable {
 private final class Playback: ObservableObject {
     let player: AVPlayer
     @Published private(set) var seconds: TimeInterval = 0
-    @Published private(set) var notes: [RecordingNote] = []
-    @Published private(set) var notesError: String?
+    @Published var track: RecordingFiles.TextTrack = .notes
+    @Published private(set) var entries: [TimedText] = []
+    @Published private(set) var textError: String?
     private var observation: Any?
 
     init(video: URL) {
         player = AVPlayer(url: video)
     }
 
-    func readNotes(from files: RecordingFiles) {
+    func readText(from files: RecordingFiles) {
         do {
-            notes = try files.readNotes()
-            notesError = nil
+            entries = try files.read(track)
+            textError = nil
         } catch {
-            notes = []
-            notesError = "No se pudieron leer las notas. \(error.localizedDescription)"
+            entries = []
+            textError = "No se pudo leer el texto guardado. \(error.localizedDescription)"
         }
     }
 

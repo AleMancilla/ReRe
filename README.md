@@ -13,9 +13,15 @@ El video se guarda localmente como MP4/H.264, con hasta 1920 × 1080 píxeles y 
 
 **Abrir carpeta** lleva a `~/Movies/Grabadora`. Para cada sesión con notas, la carpeta contiene un `.mp4` y un `.notes.json` con el mismo nombre base. El JSON contiene el texto y la posición en segundos desde el inicio del video. Si los mueves o renombras, conserva ambos archivos juntos y con el mismo nombre base.
 
+## Transcripción en vivo
+
+En macOS 26 o posterior, selecciona **Español** o **Inglés** en **Transcripción** antes de pulsar **Grabar**. La primera vez, macOS puede necesitar descargar el modelo del idioma. El reconocimiento se ejecuta en el Mac cuando el modelo está disponible.
+
+La ventana **Transcripción en vivo** muestra el texto del audio del sistema y del micrófono en frases breves. Las frases preliminares se corrigen a medida que llega más audio. Cada frase confirmada se guarda con su posición en un archivo `.transcript.json` del mismo nombre base que el MP4. En **Historial**, elige **Transcripción** y pulsa una frase para ir a ese momento del video.
+
 ## Compilar
 
-Abre `Grabadora.xcodeproj` en Xcode 16 o posterior, selecciona el esquema **Grabadora** y pulsa **⌘R**. También puedes compilar desde la terminal:
+Abre `Grabadora.xcodeproj` en Xcode 26 o posterior, selecciona el esquema **Grabadora** y pulsa **⌘R**. También puedes compilar desde la terminal:
 
 ```sh
 xcodebuild -project Grabadora.xcodeproj -scheme Grabadora \
