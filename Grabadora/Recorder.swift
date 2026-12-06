@@ -16,6 +16,19 @@ final class Recorder: ObservableObject {
     @Published private(set) var lastFile: URL?
     @Published private(set) var lastSystemAudio: Date?
     @Published private(set) var lastMicrophoneAudio: Date?
+    @Published private(set) var activeFile: URL?
+    @Published private(set) var notes: [RecordingNote] = []
+    @Published private(set) var notesError: String?
+    @Published var noteDraft = ""
+
+    var isRecording: Bool {
+        if case .recording = phase { return true }
+        return false
+    }
+
+    var canSaveNote: Bool {
+        isRecording && !noteDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     let folder = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
         .appendingPathComponent("Movies/Grabadora", isDirectory: true)
@@ -116,6 +129,7 @@ final class Recorder: ObservableObject {
             try stream.addRecordingOutput(output)
             session = Session(id: id, stream: stream, output: output, delegate: delegate, file: file,
                               microphoneID: microphone.uniqueID)
+            activeFile = file
             do {
                 try await stream.startCapture()
                 if session?.id == id, phase == .preparing {
@@ -129,6 +143,25 @@ final class Recorder: ObservableObject {
         } catch {
             message = error.localizedDescription
             endCapture()
+        }
+    }
+
+    func saveNote() {
+        guard case .recording(let start) = phase, let session, canSaveNote else { return }
+        let recordedSeconds = session.output.recordedDuration.seconds
+        let seconds = recordedSeconds.isFinite && recordedSeconds >= 0
+            ? recordedSeconds
+            : max(0, Date.now.timeIntervalSince(start))
+        let note = RecordingNote(id: UUID(), seconds: max(seconds, notes.last?.seconds ?? 0),
+                                 text: noteDraft.trimmingCharacters(in: .whitespacesAndNewlines))
+        let updated = notes + [note]
+        do {
+            try RecordingFiles(video: session.file).writeNotes(updated)
+            notes = updated
+            noteDraft = ""
+            notesError = nil
+        } catch {
+            notesError = "No se pudo guardar la nota. \(error.localizedDescription)"
         }
     }
 
@@ -166,6 +199,9 @@ final class Recorder: ObservableObject {
         case .started:
             guard phase == .preparing else { return }
             watchdog?.cancel()
+            notes = []
+            notesError = nil
+            noteDraft = ""
             phase = .recording(.now)
         case .finished:
             watchdog?.cancel()
@@ -245,6 +281,7 @@ final class Recorder: ObservableObject {
         }
         pickerObserver = nil
         picker.isActive = false
+        activeFile = nil
         phase = .idle
     }
 }

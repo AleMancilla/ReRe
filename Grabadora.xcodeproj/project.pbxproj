@@ -11,17 +11,23 @@
         A00000000000000000000005 = {isa = PBXBuildFile; fileRef = A00000000000000000000001; };
         A00000000000000000000006 = {isa = PBXBuildFile; fileRef = A00000000000000000000002; };
         A00000000000000000000013 = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Grabadora.entitlements; sourceTree = "<group>"; };
+        A00000000000000000000014 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingFiles.swift; sourceTree = "<group>"; };
+        A00000000000000000000015 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotesView.swift; sourceTree = "<group>"; };
+        A00000000000000000000016 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryView.swift; sourceTree = "<group>"; };
+        A00000000000000000000017 = {isa = PBXBuildFile; fileRef = A00000000000000000000014; };
+        A00000000000000000000018 = {isa = PBXBuildFile; fileRef = A00000000000000000000015; };
+        A00000000000000000000019 = {isa = PBXBuildFile; fileRef = A00000000000000000000016; };
         A00000000000000000000007 = {
             isa = PBXSourcesBuildPhase;
             buildActionMask = 2147483647;
-            files = (A00000000000000000000005, A00000000000000000000006);
+            files = (A00000000000000000000005, A00000000000000000000006, A00000000000000000000017, A00000000000000000000018, A00000000000000000000019);
             runOnlyForDeploymentPostprocessing = 0;
         };
         A00000000000000000000008 = {
             isa = PBXGroup;
             path = Grabadora;
             sourceTree = "<group>";
-            children = (A00000000000000000000001, A00000000000000000000002, A00000000000000000000003, A00000000000000000000013);
+            children = (A00000000000000000000001, A00000000000000000000002, A00000000000000000000014, A00000000000000000000015, A00000000000000000000016, A00000000000000000000003, A00000000000000000000013);
         };
         A00000000000000000000009 = {
             isa = PBXGroup;
@@ -99,11 +105,11 @@
             buildSettings = {
                 CODE_SIGN_IDENTITY = "-";
                 CODE_SIGN_ENTITLEMENTS = Grabadora/Grabadora.entitlements;
-                CURRENT_PROJECT_VERSION = 2;
+                CURRENT_PROJECT_VERSION = 3;
                 ENABLE_HARDENED_RUNTIME = YES;
                 GENERATE_INFOPLIST_FILE = NO;
                 INFOPLIST_FILE = Grabadora/Info.plist;
-                MARKETING_VERSION = 1.1;
+                MARKETING_VERSION = 1.2;
                 PRODUCT_BUNDLE_IDENTIFIER = com.alemancilla.grabadora;
                 PRODUCT_NAME = Grabadora;
             };
@@ -115,11 +121,11 @@
                 CODE_SIGN_IDENTITY = "-";
                 CODE_SIGN_ENTITLEMENTS = Grabadora/Grabadora.entitlements;
                 CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
-                CURRENT_PROJECT_VERSION = 2;
+                CURRENT_PROJECT_VERSION = 3;
                 ENABLE_HARDENED_RUNTIME = YES;
                 GENERATE_INFOPLIST_FILE = NO;
                 INFOPLIST_FILE = Grabadora/Info.plist;
-                MARKETING_VERSION = 1.1;
+                MARKETING_VERSION = 1.2;
                 PRODUCT_BUNDLE_IDENTIFIER = com.alemancilla.grabadora;
                 PRODUCT_NAME = Grabadora;
             };

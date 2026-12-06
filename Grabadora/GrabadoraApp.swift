@@ -11,6 +11,21 @@ struct GrabadoraApp: App {
             RecorderView(recorder: appDelegate.recorder)
         }
         .windowResizability(.contentSize)
+
+        Window("Notas de la grabación", id: "notas") {
+            NotesView(recorder: appDelegate.recorder)
+        }
+        .defaultSize(width: 400, height: 250)
+        .defaultWindowPlacement { _, context in
+            let bounds = context.defaultDisplay.visibleRect
+            return WindowPlacement(CGPoint(x: bounds.maxX - 424, y: bounds.minY + 48),
+                                   size: CGSize(width: 400, height: 250))
+        }
+
+        Window("Historial de grabaciones", id: "historial") {
+            HistoryView(recorder: appDelegate.recorder)
+        }
+        .defaultSize(width: 1000, height: 560)
     }
 }
 
@@ -38,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 struct RecorderView: View {
     @ObservedObject var recorder: Recorder
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -48,14 +64,14 @@ struct RecorderView: View {
                 if case .recording(let start) = recorder.phase {
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         Label {
-                            Text(elapsed(since: start, until: context.date))
+                            Text(recordingTimestamp(context.date.timeIntervalSince(start)))
                                 .monospacedDigit()
                         } icon: {
                             Image(systemName: "record.circle.fill")
                                 .foregroundStyle(.red)
                         }
                         .accessibilityLabel("Tiempo de grabación")
-                        .accessibilityValue(elapsed(since: start, until: context.date))
+                        .accessibilityValue(recordingTimestamp(context.date.timeIntervalSince(start)))
                     }
                 }
             }
@@ -81,6 +97,7 @@ struct RecorderView: View {
 
             HStack {
                 Button("Abrir carpeta", systemImage: "folder") { recorder.openFolder() }
+                Button("Historial", systemImage: "film") { openWindow(id: "historial") }
                 Spacer()
                 switch recorder.phase {
                 case .idle:
@@ -99,7 +116,10 @@ struct RecorderView: View {
                 }
             }
 
-            if recorder.phase == .idle, let file = recorder.lastFile {
+            if recorder.isRecording {
+                Button("Notas", systemImage: "note.text") { openWindow(id: "notas") }
+                    .buttonStyle(.link)
+            } else if recorder.phase == .idle, let file = recorder.lastFile {
                 Button {
                     NSWorkspace.shared.activateFileViewerSelecting([file])
                 } label: {
@@ -110,6 +130,9 @@ struct RecorderView: View {
         }
         .padding(24)
         .frame(width: 420)
+        .onChange(of: recorder.isRecording) { _, isRecording in
+            if isRecording { openWindow(id: "notas") }
+        }
         .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasDisconnectedNotification)
             .receive(on: RunLoop.main)) { notification in
             if let device = notification.object as? AVCaptureDevice {
@@ -131,14 +154,6 @@ struct RecorderView: View {
         .accessibilityLabel(label)
         .accessibilityValue(active ? "Recibiendo audio" : "En espera")
         .help(active ? "Recibiendo audio" : "En espera de audio")
-    }
-
-    private func elapsed(since start: Date, until date: Date) -> String {
-        let seconds = max(0, Int(date.timeIntervalSince(start)))
-        if seconds >= 3600 {
-            return String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
-        }
-        return String(format: "%02d:%02d", seconds / 60, seconds % 60)
     }
 
     private func progress(_ label: String) -> some View {
