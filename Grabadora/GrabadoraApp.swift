@@ -25,7 +25,7 @@ struct GrabadoraApp: App {
         Window("Historial de grabaciones", id: "historial") {
             HistoryView(recorder: appDelegate.recorder)
         }
-        .defaultSize(width: 1000, height: 560)
+        .defaultSize(width: 1120, height: 660)
 
         Window("Transcripción en vivo", id: "transcripcion") {
             TranscriptView(transcript: appDelegate.recorder.transcript)

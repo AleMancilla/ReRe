@@ -31,7 +31,7 @@ struct HistoryView: View {
                 ContentUnavailableView("Elige una grabación", systemImage: "film")
             }
         }
-        .frame(minWidth: 760, minHeight: 360)
+        .frame(minWidth: 800, minHeight: 400)
         .onAppear(perform: reload)
         .onChange(of: recorder.activeFile) { _, _ in reload() }
     }
@@ -62,56 +62,90 @@ private final class HistoryLibrary: ObservableObject {
     }
 }
 
+private enum RecordingTab: String, CaseIterable {
+    case notes = "Notas"
+    case transcript = "Transcripción"
+    case report = "Informe"
+
+    var textTrack: RecordingFiles.TextTrack? {
+        switch self {
+        case .notes: .notes
+        case .transcript: .transcript
+        case .report: nil
+        }
+    }
+}
+
 private struct RecordingPlayer: View {
     let files: RecordingFiles
     @StateObject private var playback: Playback
+    @StateObject private var reports: ReportController
 
     init(files: RecordingFiles) {
         self.files = files
         _playback = StateObject(wrappedValue: Playback(video: files.video))
+        _reports = StateObject(wrappedValue: ReportController(files: files))
     }
 
     var body: some View {
         HSplitView {
-            VStack(alignment: .leading, spacing: 8) {
-                PlayerView(player: playback.player)
-                Text(recordingTimestamp(playback.seconds))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel("Posición del video")
-                    .accessibilityValue(recordingTimestamp(playback.seconds))
+            if playback.tab != .report || playback.videoBesideReport {
+                VStack(alignment: .leading, spacing: 8) {
+                    PlayerView(player: playback.player)
+                    Text(recordingTimestamp(playback.seconds))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Posición del video")
+                        .accessibilityValue(recordingTimestamp(playback.seconds))
+                }
+                .padding(12)
+                .frame(minWidth: 300, idealWidth: playback.tab == .report ? 340 : 480)
             }
-            .padding(12)
-            .frame(minWidth: 300)
 
             VStack(alignment: .leading, spacing: 10) {
-                Picker("Texto de la grabación", selection: $playback.track) {
-                    ForEach(RecordingFiles.TextTrack.allCases, id: \.self) { track in
-                        Text(track.title).tag(track)
-                    }
+                Picker("Contenido de la grabación", selection: $playback.tab) {
+                    ForEach(RecordingTab.allCases, id: \.self) { tab in Text(tab.rawValue).tag(tab) }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                if let error = playback.textError {
-                    Label(error, systemImage: "exclamationmark.circle")
-                        .foregroundStyle(.secondary)
-                } else if playback.entries.isEmpty {
-                    Text(playback.track.emptyMessage)
-                        .foregroundStyle(.secondary)
+                if let track = playback.tab.textTrack {
+                    if let error = playback.textError {
+                        Label(error, systemImage: "exclamationmark.circle")
+                            .foregroundStyle(.secondary)
+                    } else if playback.entries.isEmpty {
+                        Text(track.emptyMessage)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        textList
+                    }
                 } else {
-                    textList
+                    ReportView(controller: reports, showsVideo: playback.videoBesideReport,
+                               toggleVideo: { playback.videoBesideReport.toggle() }, seek: { seconds in
+                        playback.videoBesideReport = true
+                        playback.seek(to: seconds)
+                    })
                 }
-                Spacer(minLength: 0)
+                if playback.tab != .report {
+                    Spacer(minLength: 0)
+                }
             }
+            .frame(maxWidth: playback.tab == .report ? 680 : .infinity)
             .padding(12)
-            .frame(minWidth: 220, idealWidth: 300, alignment: .topLeading)
+            .frame(minWidth: 280, idealWidth: playback.tab == .report ? 490 : 320, alignment: .topLeading)
+            .frame(maxWidth: .infinity, alignment: playback.tab == .report ? .top : .topLeading)
         }
         .onAppear {
-            playback.readText(from: files)
+            loadText()
             playback.observe()
         }
-        .onChange(of: playback.track) { _, _ in playback.readText(from: files) }
+        .onChange(of: playback.tab) { _, _ in loadText() }
         .onDisappear { playback.stopObserving() }
+    }
+
+    private func loadText() {
+        if let track = playback.tab.textTrack {
+            playback.readText(from: files, track: track)
+        }
     }
 
     private var textList: some View {
@@ -170,7 +204,8 @@ private struct PlayerView: NSViewRepresentable {
 private final class Playback: ObservableObject {
     let player: AVPlayer
     @Published private(set) var seconds: TimeInterval = 0
-    @Published var track: RecordingFiles.TextTrack = .notes
+    @Published var tab: RecordingTab = .notes
+    @Published var videoBesideReport = false
     @Published private(set) var entries: [TimedText] = []
     @Published private(set) var textError: String?
     private var observation: Any?
@@ -179,7 +214,7 @@ private final class Playback: ObservableObject {
         player = AVPlayer(url: video)
     }
 
-    func readText(from files: RecordingFiles) {
+    func readText(from files: RecordingFiles, track: RecordingFiles.TextTrack) {
         do {
             entries = try files.read(track)
             textError = nil
