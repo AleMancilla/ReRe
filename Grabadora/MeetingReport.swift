@@ -221,7 +221,7 @@ enum ReportError: LocalizedError {
         case .noSources: "Esta grabación necesita notas o una transcripción para generar un informe."
         case .modelMissing(let model): "Descarga \(model.title) para generar el informe."
         case .service(let message): message
-        case .invalidResponse: "El modelo devolvió un informe que Grabadora no pudo validar. Prueba a generarlo de nuevo."
+        case .invalidResponse: "El modelo devolvió un informe que ReRe no pudo validar. Prueba a generarlo de nuevo."
         case .incompleteResponse: "El modelo agotó el límite de respuesta. Prueba a generarlo de nuevo."
         case .unreadableReport: "El archivo de informe tiene un formato incompatible."
         }

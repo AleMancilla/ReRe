@@ -6,6 +6,7 @@ struct TimedText: Codable, Identifiable, Sendable {
     let text: String
 }
 
+/// El MP4 y sus archivos auxiliares se enlazan por el nombre base del video.
 struct RecordingFiles: Identifiable, Sendable {
     enum TextTrack: String, CaseIterable, Sendable {
         case notes, transcript

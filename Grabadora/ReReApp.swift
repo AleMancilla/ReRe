@@ -3,11 +3,11 @@ import AVFoundation
 import SwiftUI
 
 @main
-struct GrabadoraApp: App {
+struct ReReApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        Window("Grabadora", id: "grabadora") {
+        Window("ReRe", id: "grabadora") {
             RecorderView(recorder: appDelegate.recorder, transcript: appDelegate.recorder.transcript,
                          windows: appDelegate.windows)
                 .background(RecordingWindowRegistration { appDelegate.windows.mainWindow = $0 })
@@ -47,7 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let alert = NSAlert()
         alert.messageText = "Hay una grabación en curso"
         alert.informativeText = "Detén la grabación y espera a que se guarde antes de salir."
-        alert.addButton(withTitle: "Volver a Grabadora")
+        alert.addButton(withTitle: "Volver a ReRe")
         alert.runModal()
         return .terminateCancel
     }
@@ -71,7 +71,7 @@ struct RecorderView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             HStack {
-                Text("Grabadora de pantalla")
+                Text("ReRe")
                     .font(.title2.weight(.semibold))
                 Spacer()
                 if recorder.phase.showsControls {

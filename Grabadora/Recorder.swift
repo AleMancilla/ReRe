@@ -40,6 +40,7 @@ final class Recorder: ObservableObject {
     var canSaveNote: Bool { canTakeNotes && !noteDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var canTogglePause: Bool { isRecording || phase == .paused }
 
+    /// Mantiene accesibles las grabaciones de las versiones publicadas como Grabadora.
     let folder = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
         .appendingPathComponent("Movies/Grabadora", isDirectory: true)
 
