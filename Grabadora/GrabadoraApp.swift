@@ -1,0 +1,150 @@
+import AppKit
+import AVFoundation
+import SwiftUI
+
+@main
+struct GrabadoraApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
+    var body: some Scene {
+        Window("Grabadora", id: "grabadora") {
+            RecorderView(recorder: appDelegate.recorder)
+        }
+        .windowResizability(.contentSize)
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let recorder = Recorder()
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard recorder.phase.isBusy else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = "Hay una grabación en curso"
+        alert.informativeText = "Detén la grabación y espera a que se guarde antes de salir."
+        alert.addButton(withTitle: "Volver a Grabadora")
+        alert.runModal()
+        return .terminateCancel
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows {
+            sender.windows.first(where: { $0.canBecomeMain })?.makeKeyAndOrderFront(nil)
+        }
+        return true
+    }
+}
+
+struct RecorderView: View {
+    @ObservedObject var recorder: Recorder
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            HStack {
+                Text("Grabadora de pantalla")
+                    .font(.title2.weight(.semibold))
+                Spacer()
+                if case .recording(let start) = recorder.phase {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Label {
+                            Text(elapsed(since: start, until: context.date))
+                                .monospacedDigit()
+                        } icon: {
+                            Image(systemName: "record.circle.fill")
+                                .foregroundStyle(.red)
+                        }
+                        .accessibilityLabel("Tiempo de grabación")
+                        .accessibilityValue(elapsed(since: start, until: context.date))
+                    }
+                }
+            }
+
+            TimelineView(.periodic(from: .now, by: 0.5)) { context in
+                HStack(spacing: 18) {
+                    audioBadge("Audio del sistema", icon: "speaker.wave.2", received: recorder.lastSystemAudio, now: context.date)
+                    audioBadge("Micrófono", icon: "mic", received: recorder.lastMicrophoneAudio, now: context.date)
+                }
+                .accessibilityElement(children: .contain)
+            }
+
+            if let message = recorder.message {
+                Label(message, systemImage: "exclamationmark.circle")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .accessibilityElement(children: .combine)
+            }
+
+            Divider()
+
+            HStack {
+                Button("Abrir carpeta", systemImage: "folder") { recorder.openFolder() }
+                Spacer()
+                switch recorder.phase {
+                case .idle:
+                    Button("Grabar", systemImage: "record.circle") { recorder.chooseScreen() }
+                        .buttonStyle(.borderedProminent)
+                case .choosingScreen:
+                    progress("Elige una pantalla…")
+                case .preparing:
+                    progress("Preparando…")
+                case .recording:
+                    Button("Detener", systemImage: "stop.fill") { Task { await recorder.stop() } }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.red)
+                case .saving:
+                    progress("Guardando…")
+                }
+            }
+
+            if recorder.phase == .idle, let file = recorder.lastFile {
+                Button {
+                    NSWorkspace.shared.activateFileViewerSelecting([file])
+                } label: {
+                    Label("Mostrar última grabación", systemImage: "film")
+                }
+                .buttonStyle(.link)
+            }
+        }
+        .padding(24)
+        .frame(width: 420)
+        .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasDisconnectedNotification)
+            .receive(on: RunLoop.main)) { notification in
+            if let device = notification.object as? AVCaptureDevice {
+                recorder.microphoneDisconnected(device)
+            }
+        }
+    }
+
+    private func audioBadge(_ label: String, icon: String, received: Date?, now: Date) -> some View {
+        let active = recorder.phase.isBusy && received.map { now.timeIntervalSince($0) < 1.5 } == true
+        return Label {
+            Text(label)
+        } icon: {
+            Image(systemName: icon)
+                .foregroundStyle(active ? Color.green : Color.secondary)
+        }
+        .font(.callout)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(active ? "Recibiendo audio" : "En espera")
+        .help(active ? "Recibiendo audio" : "En espera de audio")
+    }
+
+    private func elapsed(since start: Date, until date: Date) -> String {
+        let seconds = max(0, Int(date.timeIntervalSince(start)))
+        if seconds >= 3600 {
+            return String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
+        }
+        return String(format: "%02d:%02d", seconds / 60, seconds % 60)
+    }
+
+    private func progress(_ label: String) -> some View {
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text(label)
+        }
+    }
+}
