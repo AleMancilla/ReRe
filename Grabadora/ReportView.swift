@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ReportView: View {
     @ObservedObject var controller: ReportController
+    let reveal: HistorySearchReveal?
     let showsVideo: Bool
     let toggleVideo: () -> Void
     let seek: (TimeInterval) -> Void
@@ -71,27 +72,44 @@ struct ReportView: View {
     }
 
     private func document(_ report: MeetingReport) -> some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 23) {
-                if report.sections.isEmpty {
-                    Text("No hay puntos respaldados por las fuentes.")
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(report.sections) { section in
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(section.title)
-                            .font(.system(size: 19, weight: .semibold))
-                            .accessibilityAddTraits(.isHeader)
-                        ForEach(section.items) { item in
-                            itemRow(item, selection: report.selection)
+        let match = reveal?.reportItem(in: report.selection)
+        return ScrollViewReader { scroll in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 23) {
+                    if report.sections.isEmpty {
+                        Text("No hay puntos respaldados por las fuentes.")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(report.sections) { section in
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(section.title)
+                                .font(.system(size: 19, weight: .semibold))
+                                .accessibilityAddTraits(.isHeader)
+                            ForEach(section.items) { item in
+                                itemRow(item, selection: report.selection)
+                                    .background {
+                                        if match == item.id {
+                                            RoundedRectangle(cornerRadius: 6)
+                                                .fill(Color.accentColor.opacity(0.15))
+                                                .padding(-4)
+                                        }
+                                    }
+                                    .id(item.id)
+                            }
                         }
                     }
                 }
+                .padding(.horizontal, 22)
+                .padding(.vertical, 21)
+                .frame(maxWidth: 680, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .center)
             }
-            .padding(.horizontal, 22)
-            .padding(.vertical, 21)
-            .frame(maxWidth: 680, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .center)
+            .task(id: match == nil ? nil : reveal?.id) {
+                guard let match else { return }
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                scroll.scrollTo(match, anchor: .center)
+            }
         }
         .background(Color(nsColor: .textBackgroundColor))
         .clipShape(.rect(cornerRadius: 10))

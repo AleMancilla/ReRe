@@ -179,6 +179,8 @@ struct MeetingReport: Codable, Sendable {
 }
 
 extension RecordingFiles {
+    static let reportDidSave = Notification.Name("Grabadora.ReportDidSave")
+
     func readReport(_ selection: ReportSelection) throws -> MeetingReport? {
         let data: Data
         do {
@@ -197,6 +199,7 @@ extension RecordingFiles {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(report).write(to: reportURL(report.selection), options: .atomic)
+        NotificationCenter.default.post(name: Self.reportDidSave, object: nil)
     }
 
     private func reportURL(_ selection: ReportSelection) -> URL {

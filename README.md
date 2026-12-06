@@ -31,6 +31,10 @@ La pestaña **Transcripción** muestra el texto del audio del sistema y del micr
 
 Cada combinación de modelo y tipo de reunión guarda un archivo separado junto al MP4, como `.report.4b.daily.json` y `.report.9b.daily.json`. Los archivos guardan también el tiempo de generación y la versión de la plantilla para comparar resultados. La generación se inicia desde el historial una vez guardada la grabación.
 
+## Buscar en el historial
+
+En **Historial**, escribe una palabra o frase en **Buscar texto**. Puedes buscar en todo el historial o limitarte a notas, transcripciones o informes guardados. Pulsa un resultado para abrir el contenido y saltar a su marca de tiempo cuando esté disponible. La búsqueda se ejecuta en el Mac y admite consultas con o sin tildes.
+
 ## Compilar
 
 Abre `Grabadora.xcodeproj` en Xcode 26 o posterior, selecciona el esquema **Grabadora** y pulsa **⌘R**. También puedes compilar desde la terminal:

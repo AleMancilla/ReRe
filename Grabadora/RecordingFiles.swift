@@ -6,8 +6,8 @@ struct TimedText: Codable, Identifiable, Sendable {
     let text: String
 }
 
-struct RecordingFiles: Identifiable {
-    enum TextTrack: String, CaseIterable {
+struct RecordingFiles: Identifiable, Sendable {
+    enum TextTrack: String, CaseIterable, Sendable {
         case notes, transcript
 
         var title: String { self == .notes ? "Notas" : "Transcripción" }

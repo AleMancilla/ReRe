@@ -8,19 +8,27 @@ struct HistoryView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(library.recordings, selection: $library.selectedVideo) { recording in
-                Label(recording.title, systemImage: "film")
-                    .lineLimit(2)
-                    .help(recording.title)
-                    .tag(recording.video)
+            VStack(alignment: .leading, spacing: 0) {
+                searchField
+                if library.isSearching {
+                    searchResults
+                } else {
+                    List(library.recordings, selection: $library.selectedVideo) { recording in
+                        Label(recording.title, systemImage: "film")
+                            .lineLimit(2)
+                            .help(recording.title)
+                            .tag(recording.video)
+                    }
+                }
             }
-            .navigationSplitViewColumnWidth(min: 180, ideal: 240, max: 320)
+            .navigationSplitViewColumnWidth(min: 208, ideal: 270, max: 390)
             .toolbar {
                 Button("Actualizar historial", systemImage: "arrow.clockwise", action: reload)
             }
         } detail: {
             if let selectedVideo = library.selectedVideo {
-                RecordingPlayer(files: RecordingFiles(video: selectedVideo))
+                RecordingPlayer(files: RecordingFiles(video: selectedVideo),
+                                reveal: library.reveal(for: selectedVideo))
                     .id(selectedVideo)
             } else if let libraryError = library.error {
                 ContentUnavailableView("No se pudo abrir el historial", systemImage: "exclamationmark.circle",
@@ -34,6 +42,80 @@ struct HistoryView: View {
         .frame(minWidth: 800, minHeight: 400)
         .onAppear(perform: reload)
         .onChange(of: recorder.activeFile) { _, _ in reload() }
+        .onReceive(NotificationCenter.default.publisher(for: RecordingFiles.reportDidSave).receive(on: RunLoop.main)) { _ in
+            library.refreshSearch()
+        }
+        .task(id: library.request) { [request = library.request] in
+            await library.search(request)
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField("Buscar texto", text: $library.query)
+                .textFieldStyle(.plain)
+                .accessibilityLabel("Buscar en el historial")
+            if !library.query.isEmpty {
+                Button("Limpiar búsqueda", systemImage: "xmark.circle.fill") { library.query = "" }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(8)
+        .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 7))
+        .padding(10)
+    }
+
+    @ViewBuilder
+    private var searchResults: some View {
+        Picker("Buscar en", selection: $library.scope) {
+            ForEach(RecordingSearchScope.allCases, id: \.self) { scope in
+                Text(scope.rawValue).tag(scope)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.bottom, 8)
+
+        let results = library.results
+        if library.waitingForResults {
+            ProgressView("Buscando…")
+                .controlSize(.small)
+                .padding(12)
+            Spacer()
+        } else if results.hits.isEmpty {
+            Text("Sin coincidencias")
+                .foregroundStyle(.secondary)
+                .padding(12)
+            Spacer()
+        } else {
+            List(results.hits) { hit in
+                Button {
+                    library.open(hit)
+                } label: {
+                    SearchResultRow(hit: hit)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .listRowBackground(
+                    library.selectedHit?.hit.id == hit.id && library.selectedVideo == hit.files.video
+                        ? Color.accentColor.opacity(0.15) : Color.clear
+                )
+            }
+            .listStyle(.sidebar)
+        }
+        if results.unreadableFiles > 0 {
+            Text(results.unreadableFiles == 1
+                 ? "No se pudo leer 1 archivo de texto."
+                 : "No se pudieron leer \(results.unreadableFiles) archivos de texto.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(10)
+        }
     }
 
     private func reload() {
@@ -41,11 +123,83 @@ struct HistoryView: View {
     }
 }
 
+private struct SearchResultRow: View {
+    let hit: RecordingSearchHit
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(hit.files.title)
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+                .help(hit.files.title)
+            Text(preview)
+                .font(.callout)
+                .lineLimit(3)
+            HStack(spacing: 5) {
+                Text(hit.destination.label)
+                if let seconds = hit.seconds {
+                    Text("·")
+                    Text(recordingTimestamp(seconds)).monospacedDigit()
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, 5)
+    }
+
+    private var preview: AttributedString {
+        var text = AttributedString(hit.snippet.prefix)
+        var emphasis = AttributedString(hit.snippet.match)
+        emphasis.inlinePresentationIntent = .stronglyEmphasized
+        text += emphasis
+        text += AttributedString(hit.snippet.suffix)
+        return text
+    }
+}
+
+struct HistorySearchReveal: Identifiable {
+    let id = UUID()
+    let hit: RecordingSearchHit
+
+    func textEntry(in track: RecordingFiles.TextTrack?) -> UUID? {
+        guard case .text(let matchingTrack, let entry) = hit.destination, matchingTrack == track else { return nil }
+        return entry
+    }
+
+    func reportItem(in selection: ReportSelection) -> UUID? {
+        guard case .report(let matchingSelection, let item) = hit.destination,
+              matchingSelection == selection else { return nil }
+        return item
+    }
+}
+
 @MainActor
 private final class HistoryLibrary: ObservableObject {
+    struct Request: Equatable {
+        let query: String
+        let scope: RecordingSearchScope
+        let revision: Int
+    }
+
     @Published private(set) var recordings: [RecordingFiles] = []
     @Published var selectedVideo: URL?
     @Published private(set) var error: String?
+    @Published var query = ""
+    @Published var scope: RecordingSearchScope = .all
+    @Published private(set) var selectedHit: HistorySearchReveal?
+    @Published private var revision = 0
+    @Published private var completed: Request?
+    @Published private var matches = RecordingSearch.Result()
+
+    var request: Request {
+        Request(query: query.trimmingCharacters(in: .whitespacesAndNewlines), scope: scope, revision: revision)
+    }
+
+    var isSearching: Bool { !request.query.isEmpty }
+    var waitingForResults: Bool { completed != request }
+    var results: RecordingSearch.Result { waitingForResults ? RecordingSearch.Result() : matches }
 
     func reload(in folder: URL, excluding activeFile: URL?) {
         do {
@@ -58,6 +212,45 @@ private final class HistoryLibrary: ObservableObject {
             recordings = []
             selectedVideo = nil
             self.error = error.localizedDescription
+        }
+        refreshSearch()
+    }
+
+    func refreshSearch() {
+        revision += 1
+    }
+
+    func open(_ hit: RecordingSearchHit) {
+        selectedVideo = hit.files.video
+        selectedHit = HistorySearchReveal(hit: hit)
+    }
+
+    func reveal(for video: URL) -> HistorySearchReveal? {
+        selectedHit?.hit.files.video == video ? selectedHit : nil
+    }
+
+    func search(_ request: Request) async {
+        guard !request.query.isEmpty else {
+            matches = RecordingSearch.Result()
+            completed = nil
+            selectedHit = nil
+            return
+        }
+        do {
+            try await Task.sleep(for: .milliseconds(170))
+            let recordings = recordings
+            let search = RecordingSearch(query: request.query, scope: request.scope)
+            let job = Task.detached(priority: .userInitiated) { try search.run(in: recordings) }
+            let matches = try await withTaskCancellationHandler {
+                try await job.value
+            } onCancel: {
+                job.cancel()
+            }
+            guard !Task.isCancelled, self.request == request else { return }
+            self.matches = matches
+            completed = request
+        } catch {
+            // Changing the query or closing the window cancels the current scan.
         }
     }
 }
@@ -78,11 +271,13 @@ private enum RecordingTab: String, CaseIterable {
 
 private struct RecordingPlayer: View {
     let files: RecordingFiles
+    let reveal: HistorySearchReveal?
     @StateObject private var playback: Playback
     @StateObject private var reports: ReportController
 
-    init(files: RecordingFiles) {
+    init(files: RecordingFiles, reveal: HistorySearchReveal?) {
         self.files = files
+        self.reveal = reveal
         _playback = StateObject(wrappedValue: Playback(video: files.video))
         _reports = StateObject(wrappedValue: ReportController(files: files))
     }
@@ -119,7 +314,7 @@ private struct RecordingPlayer: View {
                         textList
                     }
                 } else {
-                    ReportView(controller: reports, showsVideo: playback.videoBesideReport,
+                    ReportView(controller: reports, reveal: reveal, showsVideo: playback.videoBesideReport,
                                toggleVideo: { playback.videoBesideReport.toggle() }, seek: { seconds in
                         playback.videoBesideReport = true
                         playback.seek(to: seconds)
@@ -139,7 +334,23 @@ private struct RecordingPlayer: View {
             playback.observe()
         }
         .onChange(of: playback.tab) { _, _ in loadText() }
+        .task(id: reveal?.id) {
+            if let reveal { open(reveal.hit) }
+        }
         .onDisappear { playback.stopObserving() }
+    }
+
+    private func open(_ hit: RecordingSearchHit) {
+        switch hit.destination {
+        case .text(let track, _):
+            playback.tab = track == .notes ? .notes : .transcript
+        case .report(let selection, _):
+            reports.model = selection.model
+            reports.format = selection.format
+            playback.tab = .report
+            playback.videoBesideReport = hit.seconds != nil
+        }
+        if let seconds = hit.seconds { playback.seek(to: seconds) }
     }
 
     private func loadText() {
@@ -150,6 +361,8 @@ private struct RecordingPlayer: View {
 
     private var textList: some View {
         let currentEntry = playback.entries.last { $0.seconds <= playback.seconds }?.id
+        let searchEntry = reveal?.textEntry(in: playback.tab.textTrack)
+        let visibleMatch = playback.entries.first { $0.id == searchEntry }?.id
         return ScrollViewReader { scroll in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
@@ -162,7 +375,7 @@ private struct RecordingPlayer: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(Rectangle())
                                 .background {
-                                    if currentEntry == entry.id {
+                                    if currentEntry == entry.id || visibleMatch == entry.id {
                                         RoundedRectangle(cornerRadius: 7).fill(Color.accentColor.opacity(0.14))
                                     }
                                 }
@@ -175,6 +388,12 @@ private struct RecordingPlayer: View {
             }
             .onChange(of: currentEntry) { _, id in
                 if let id { scroll.scrollTo(id, anchor: .center) }
+            }
+            .task(id: visibleMatch == nil ? nil : reveal?.id) {
+                guard let visibleMatch else { return }
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                scroll.scrollTo(visibleMatch, anchor: .center)
             }
         }
     }
