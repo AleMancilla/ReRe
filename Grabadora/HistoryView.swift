@@ -18,18 +18,25 @@ struct HistoryView: View {
                             .lineLimit(2)
                             .help(recording.title)
                             .tag(recording.video)
+                            .contextMenu {
+                                renameButton(for: recording)
+                            }
                     }
                 }
             }
             .navigationSplitViewColumnWidth(min: 208, ideal: 270, max: 390)
             .toolbar {
                 Button("Actualizar historial", systemImage: "arrow.clockwise", action: reload)
+                Button("Renombrar reunión", systemImage: "pencil") {
+                    if let recording = library.selectedRecording { library.beginRename(recording) }
+                }
+                .help("Renombrar reunión")
+                .disabled(library.selectedRecording == nil)
             }
         } detail: {
-            if let selectedVideo = library.selectedVideo {
-                RecordingPlayer(files: RecordingFiles(video: selectedVideo),
-                                reveal: library.reveal(for: selectedVideo))
-                    .id(selectedVideo)
+            if let recording = library.selectedRecording {
+                RecordingPlayer(files: recording, reveal: library.reveal(for: recording.video))
+                    .id(recording.video)
             } else if let libraryError = library.error {
                 ContentUnavailableView("No se pudo abrir el historial", systemImage: "exclamationmark.circle",
                                        description: Text(libraryError))
@@ -40,6 +47,11 @@ struct HistoryView: View {
             }
         }
         .frame(minWidth: 800, minHeight: 400)
+        .sheet(item: $library.renameDraft) { draft in
+            RenameMeetingView(draft: draft) { title in
+                try library.rename(draft.recording, to: title)
+            }
+        }
         .onAppear(perform: reload)
         .onChange(of: recorder.activeFile) { _, _ in reload() }
         .onReceive(NotificationCenter.default.publisher(for: RecordingFiles.reportDidSave).receive(on: RunLoop.main)) { _ in
@@ -101,6 +113,9 @@ struct HistoryView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .contextMenu {
+                    renameButton(for: hit.files)
+                }
                 .listRowBackground(
                     library.selectedHit?.hit.id == hit.id && library.selectedVideo == hit.files.video
                         ? Color.accentColor.opacity(0.15) : Color.clear
@@ -120,6 +135,66 @@ struct HistoryView: View {
 
     private func reload() {
         library.reload(in: recorder.folder, excluding: recorder.activeFile)
+    }
+
+    private func renameButton(for recording: RecordingFiles) -> some View {
+        Button("Renombrar…", systemImage: "pencil") { library.beginRename(recording) }
+    }
+}
+
+@MainActor
+private final class RenameMeetingDraft: ObservableObject, Identifiable {
+    let recording: RecordingFiles
+    @Published var name: String
+    @Published var error: String?
+
+    init(recording: RecordingFiles) {
+        self.recording = recording
+        name = recording.title
+    }
+}
+
+private struct RenameMeetingView: View {
+    @ObservedObject var draft: RenameMeetingDraft
+    let save: (String) throws -> Void
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var nameIsFocused: Bool
+
+    private var trimmedName: String { draft.name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Renombrar reunión").font(.headline)
+            TextField("Nombre de la reunión", text: $draft.name)
+                .textFieldStyle(.roundedBorder)
+                .focused($nameIsFocused)
+            if let error = draft.error {
+                Label(error, systemImage: "exclamationmark.circle")
+                    .foregroundStyle(.red)
+            }
+            HStack {
+                Button("Usar nombre predeterminado") { draft.name = draft.recording.defaultTitle }
+                    .disabled(draft.name == draft.recording.defaultTitle)
+                Spacer()
+                Button("Cancelar") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Guardar", action: commitName)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(trimmedName.isEmpty || trimmedName == draft.recording.title)
+            }
+        }
+        .padding(20)
+        .frame(width: 460)
+        .onAppear { nameIsFocused = true }
+    }
+
+    private func commitName() {
+        do {
+            try save(trimmedName)
+            dismiss()
+        } catch {
+            draft.error = "No se pudo guardar el nombre. \(error.localizedDescription)"
+        }
     }
 }
 
@@ -185,6 +260,7 @@ private final class HistoryLibrary: ObservableObject {
 
     @Published private(set) var recordings: [RecordingFiles] = []
     @Published var selectedVideo: URL?
+    @Published var renameDraft: RenameMeetingDraft?
     @Published private(set) var error: String?
     @Published var query = ""
     @Published var scope: RecordingSearchScope = .all
@@ -200,6 +276,7 @@ private final class HistoryLibrary: ObservableObject {
     var isSearching: Bool { !request.query.isEmpty }
     var waitingForResults: Bool { completed != request }
     var results: RecordingSearch.Result { waitingForResults ? RecordingSearch.Result() : matches }
+    var selectedRecording: RecordingFiles? { recordings.first { $0.video == selectedVideo } }
 
     func reload(in folder: URL, excluding activeFile: URL?) {
         do {
@@ -213,6 +290,18 @@ private final class HistoryLibrary: ObservableObject {
             selectedVideo = nil
             self.error = error.localizedDescription
         }
+        refreshSearch()
+    }
+
+    func beginRename(_ recording: RecordingFiles) {
+        renameDraft = RenameMeetingDraft(recording: recording)
+    }
+
+    func rename(_ recording: RecordingFiles, to title: String) throws {
+        guard let index = recordings.firstIndex(where: { $0.video == recording.video }) else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        recordings[index] = try recording.saveTitle(title)
         refreshSearch()
     }
 
@@ -283,51 +372,17 @@ private struct RecordingPlayer: View {
     }
 
     var body: some View {
-        HSplitView {
-            if playback.tab != .report || playback.videoBesideReport {
-                VStack(alignment: .leading, spacing: 8) {
-                    PlayerView(player: playback.player)
-                    Text(recordingTimestamp(playback.seconds))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .accessibilityLabel("Posición del video")
-                        .accessibilityValue(recordingTimestamp(playback.seconds))
+        GeometryReader { geometry in
+            let availableWidth = max(0, geometry.size.width - 1)
+            let videoWidth = boundedVideoWidth(availableWidth * playback.videoWidthFraction, in: availableWidth)
+            HStack(spacing: 0) {
+                if showsVideo {
+                    videoPane.frame(width: videoWidth)
+                    videoDivider(width: videoWidth, availableWidth: availableWidth)
                 }
-                .padding(12)
-                .frame(minWidth: 300, idealWidth: playback.tab == .report ? 340 : 480)
+                contentPane.frame(width: showsVideo ? availableWidth - videoWidth : geometry.size.width)
             }
-
-            VStack(alignment: .leading, spacing: 10) {
-                Picker("Contenido de la grabación", selection: $playback.tab) {
-                    ForEach(RecordingTab.allCases, id: \.self) { tab in Text(tab.rawValue).tag(tab) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                if let track = playback.tab.textTrack {
-                    if let error = playback.textError {
-                        Label(error, systemImage: "exclamationmark.circle")
-                            .foregroundStyle(.secondary)
-                    } else if playback.entries.isEmpty {
-                        Text(track.emptyMessage)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        textList
-                    }
-                } else {
-                    ReportView(controller: reports, reveal: reveal, showsVideo: playback.videoBesideReport,
-                               toggleVideo: { playback.videoBesideReport.toggle() }, seek: { seconds in
-                        playback.videoBesideReport = true
-                        playback.seek(to: seconds)
-                    })
-                }
-                if playback.tab != .report {
-                    Spacer(minLength: 0)
-                }
-            }
-            .frame(maxWidth: playback.tab == .report ? 680 : .infinity)
-            .padding(12)
-            .frame(minWidth: 280, idealWidth: playback.tab == .report ? 490 : 320, alignment: .topLeading)
-            .frame(maxWidth: .infinity, alignment: playback.tab == .report ? .top : .topLeading)
+            .coordinateSpace(.named("recordingDetail"))
         }
         .onAppear {
             loadText()
@@ -338,6 +393,85 @@ private struct RecordingPlayer: View {
             if let reveal { open(reveal.hit) }
         }
         .onDisappear { playback.stopObserving() }
+    }
+
+    private var showsVideo: Bool { playback.tab != .report || playback.videoBesideReport }
+
+    private var videoPane: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            PlayerView(player: playback.player)
+            Text(recordingTimestamp(playback.seconds))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Posición del video")
+                .accessibilityValue(recordingTimestamp(playback.seconds))
+        }
+        .padding(12)
+    }
+
+    private var contentPane: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Picker("Contenido de la grabación", selection: $playback.tab) {
+                ForEach(RecordingTab.allCases, id: \.self) { tab in Text(tab.rawValue).tag(tab) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            if let track = playback.tab.textTrack {
+                if let error = playback.textError {
+                    Label(error, systemImage: "exclamationmark.circle")
+                        .foregroundStyle(.secondary)
+                } else if playback.entries.isEmpty {
+                    Text(track.emptyMessage)
+                        .foregroundStyle(.secondary)
+                } else {
+                    textList
+                }
+                Spacer(minLength: 0)
+            } else {
+                ReportView(controller: reports, reveal: reveal, showsVideo: playback.videoBesideReport,
+                           toggleVideo: { playback.videoBesideReport.toggle() }, seek: { seconds in
+                    playback.videoBesideReport = true
+                    playback.seek(to: seconds)
+                })
+            }
+        }
+        .frame(maxWidth: playback.tab == .report ? 680 : .infinity, alignment: .leading)
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: playback.tab == .report ? .top : .topLeading)
+    }
+
+    private func videoDivider(width: CGFloat, availableWidth: CGFloat) -> some View {
+        let fraction = availableWidth > 0 ? width / availableWidth : 0
+        return Divider()
+            .frame(width: 1)
+            .overlay {
+                Color.clear.frame(width: 9)
+                    .contentShape(Rectangle())
+                    .pointerStyle(.columnResize)
+                    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("recordingDetail"))
+                        .onChanged { resizeVideo(to: $0.location.x, in: availableWidth) })
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Ancho del video")
+            .accessibilityValue(Double(fraction).formatted(.percent.precision(.fractionLength(0))))
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: resizeVideo(to: width + availableWidth * 0.05, in: availableWidth)
+                case .decrement: resizeVideo(to: width - availableWidth * 0.05, in: availableWidth)
+                @unknown default: break
+                }
+            }
+    }
+
+    private func boundedVideoWidth(_ width: CGFloat, in availableWidth: CGFloat) -> CGFloat {
+        let minimumVideo = min(300, availableWidth / 2)
+        let minimumContent = min(280, availableWidth / 2)
+        return min(max(width, minimumVideo), availableWidth - minimumContent)
+    }
+
+    private func resizeVideo(to width: CGFloat, in availableWidth: CGFloat) {
+        guard availableWidth > 0 else { return }
+        playback.videoWidthFraction = boundedVideoWidth(width, in: availableWidth) / availableWidth
     }
 
     private func open(_ hit: RecordingSearchHit) {
@@ -425,6 +559,7 @@ private final class Playback: ObservableObject {
     @Published private(set) var seconds: TimeInterval = 0
     @Published var tab: RecordingTab = .notes
     @Published var videoBesideReport = false
+    @Published var videoWidthFraction: CGFloat = 0.6
     @Published private(set) var entries: [TimedText] = []
     @Published private(set) var textError: String?
     private var observation: Any?

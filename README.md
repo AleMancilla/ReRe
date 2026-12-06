@@ -35,6 +35,12 @@ Cada combinación de modelo y tipo de reunión guarda un archivo separado junto 
 
 En **Historial**, escribe una palabra o frase en **Buscar texto**. Puedes buscar en todo el historial o limitarte a notas, transcripciones o informes guardados. Pulsa un resultado para abrir el contenido y saltar a su marca de tiempo cuando esté disponible. La búsqueda se ejecuta en el Mac y admite consultas con o sin tildes.
 
+## Nombres de reuniones
+
+En **Historial**, las grabaciones muestran la fecha, la hora en formato de 24 horas y su código corto, por ejemplo `06-12-26 09:53 · 60259D9B`. Para cambiar el nombre, selecciona la reunión y pulsa el lápiz o usa **Renombrar…** en su menú contextual. En el mismo diálogo puedes restaurar el nombre predeterminado.
+
+El nombre personalizado se guarda en un archivo `.meeting.json` junto al MP4. Si trasladas una reunión, lleva también ese archivo junto con sus notas, transcripción e informes.
+
 ## Compilar
 
 Abre `Grabadora.xcodeproj` en Xcode 26 o posterior, selecciona el esquema **Grabadora** y pulsa **⌘R**. También puedes compilar desde la terminal:

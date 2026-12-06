@@ -16,9 +16,55 @@ struct RecordingFiles: Identifiable, Sendable {
         }
     }
 
+    private struct MeetingMetadata: Codable {
+        var title: String?
+    }
+
     let video: URL
+    private let customTitle: String?
+
+    init(video: URL, customTitle: String? = nil) {
+        self.video = video
+        self.customTitle = customTitle
+    }
+
     var id: URL { video }
-    var title: String { video.deletingPathExtension().lastPathComponent }
+    var title: String { customTitle ?? defaultTitle }
+
+    var defaultTitle: String {
+        let stem = video.deletingPathExtension().lastPathComponent
+        let prefix = "Grabación "
+        if stem.hasPrefix(prefix),
+           let match = stem.dropFirst(prefix.count).wholeMatch(
+               of: #/([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2})-([0-9]{2})-[0-9]{2}-([0-9A-Fa-f]{8})/#
+           ) {
+            let (_, year, month, day, hour, minute, code) = match.output
+            return "\(day)-\(month)-\(year.suffix(2)) \(hour):\(minute) · \(code)"
+        }
+        if let match = stem.wholeMatch(of: #/([0-9]{2}-[0-9]{2}-[0-9]{2} [0-9]{2})-([0-9]{2})-([0-9A-Fa-f]{8})/#) {
+            let (_, dateAndHour, minute, code) = match.output
+            return "\(dateAndHour):\(minute) · \(code)"
+        }
+        return stem
+    }
+
+    static func filename(for date: Date, id: UUID) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "dd-MM-yy HH-mm"
+        return "\(formatter.string(from: date))-\(id.uuidString.prefix(8)).mp4"
+    }
+
+    func saveTitle(_ title: String) throws -> RecordingFiles {
+        guard FileManager.default.fileExists(atPath: video.path) else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        let override = title == defaultTitle ? nil : title
+        let metadata = MeetingMetadata(title: override)
+        try JSONEncoder().encode(metadata).write(to: Self.metadataURL(for: video), options: .atomic)
+        return RecordingFiles(video: video, customTitle: override)
+    }
+
     func read(_ track: TextTrack) throws -> [TimedText] {
         let data: Data
         do {
@@ -39,6 +85,10 @@ struct RecordingFiles: Identifiable, Sendable {
         video.deletingPathExtension().appendingPathExtension("\(track.rawValue).json")
     }
 
+    private static func metadataURL(for video: URL) -> URL {
+        video.deletingPathExtension().appendingPathExtension("meeting.json")
+    }
+
     static func list(in folder: URL, excluding activeFile: URL?) throws -> [RecordingFiles] {
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .creationDateKey]
         let files: [URL]
@@ -54,10 +104,14 @@ struct RecordingFiles: Identifiable, Sendable {
                   file.resolvingSymlinksInPath().path != activePath else { return nil }
             let values = try file.resourceValues(forKeys: keys)
             guard values.isRegularFile == true else { return nil }
-            return (RecordingFiles(video: file), values.creationDate ?? .distantPast)
+            let metadata = try? JSONDecoder().decode(MeetingMetadata.self, from: Data(contentsOf: metadataURL(for: file)))
+            let recording = RecordingFiles(video: file, customTitle: metadata?.title)
+            return (recording, values.creationDate ?? .distantPast)
         }
         .sorted { left, right in
-            left.date == right.date ? left.files.title > right.files.title : left.date > right.date
+            left.date == right.date
+                ? left.files.video.lastPathComponent > right.files.video.lastPathComponent
+                : left.date > right.date
         }
         .map(\.files)
     }

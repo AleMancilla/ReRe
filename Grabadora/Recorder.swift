@@ -151,11 +151,7 @@ final class Recorder: ObservableObject {
             }
 
             let id = UUID()
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.dateFormat = "yyyy-MM-dd HH-mm-ss"
-            let timestamp = formatter.string(from: .now)
-            let file = folder.appendingPathComponent("Grabación \(timestamp)-\(id.uuidString.prefix(8)).mp4")
+            let file = folder.appendingPathComponent(RecordingFiles.filename(for: .now, id: id))
             let staging = folder.appendingPathComponent(".\(id.uuidString)", isDirectory: true)
             let delegate = CaptureDelegate { [weak self] event in
                 Task { @MainActor in await self?.handleStream(event, sessionID: id) }
