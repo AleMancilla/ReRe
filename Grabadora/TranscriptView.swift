@@ -27,8 +27,8 @@ struct TranscriptView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .overlay {
-                    if transcript.confirmed.isEmpty && transcript.partial.isEmpty {
-                        Text(transcript.isActive ? "Esperando voz…" : "Aún no hay transcripción")
+                    if transcript.confirmed.isEmpty && transcript.partial.isEmpty && transcript.status == nil {
+                        Text(emptyMessage)
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -39,5 +39,11 @@ struct TranscriptView: View {
         }
         .padding(16)
         .frame(minWidth: 360, minHeight: 220)
+    }
+
+    private var emptyMessage: String {
+        if transcript.isActive { return "Esperando voz…" }
+        if transcript.language == .off { return "La transcripción está desactivada." }
+        return "Aún no hay transcripción"
     }
 }

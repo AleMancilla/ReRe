@@ -23,7 +23,7 @@ protocol TranscriptCapture: Sendable {
 
 @MainActor
 final class LiveTranscript: ObservableObject {
-    @Published var language: TranscriptLanguage = .off
+    @Published var language: TranscriptLanguage = .spanish
     @Published private(set) var preparing = false
     @Published private(set) var isActive = false
     @Published private(set) var status: String?
@@ -75,11 +75,11 @@ final class LiveTranscript: ObservableObject {
     }
 
     func begin(for files: RecordingFiles) -> (any TranscriptCapture)? {
-        guard #available(macOS 26.0, *), let model else { return nil }
         confirmed = []
         provisional = []
         partial = []
         storageFailed = false
+        guard #available(macOS 26.0, *), let model else { return nil }
         status = nil
         isActive = true
         return LocalSpeechCapture(locale: model.locale, format: model.format,

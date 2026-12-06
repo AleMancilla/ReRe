@@ -12,14 +12,14 @@ struct GrabadoraApp: App {
         }
         .windowResizability(.contentSize)
 
-        Window("Notas de la grabación", id: "notas") {
-            NotesView(recorder: appDelegate.recorder)
+        Window("Notas y transcripción", id: RecordingWorkspaceView.windowID) {
+            RecordingWorkspaceView(recorder: appDelegate.recorder, transcript: appDelegate.recorder.transcript)
         }
-        .defaultSize(width: 400, height: 250)
+        .defaultSize(width: 480, height: 340)
         .defaultWindowPlacement { _, context in
             let bounds = context.defaultDisplay.visibleRect
-            return WindowPlacement(CGPoint(x: bounds.maxX - 424, y: bounds.minY + 48),
-                                   size: CGSize(width: 400, height: 250))
+            return WindowPlacement(CGPoint(x: bounds.maxX - 504, y: bounds.minY + 48),
+                                   size: CGSize(width: 480, height: 340))
         }
 
         Window("Historial de grabaciones", id: "historial") {
@@ -27,21 +27,16 @@ struct GrabadoraApp: App {
         }
         .defaultSize(width: 1120, height: 660)
 
-        Window("Transcripción en vivo", id: "transcripcion") {
-            TranscriptView(transcript: appDelegate.recorder.transcript)
-        }
-        .defaultSize(width: 440, height: 270)
-        .defaultWindowPlacement { _, context in
-            let bounds = context.defaultDisplay.visibleRect
-            return WindowPlacement(CGPoint(x: bounds.minX + 24, y: bounds.minY + 48),
-                                   size: CGSize(width: 440, height: 270))
-        }
     }
 }
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let recorder = Recorder()
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        recorder.transcript.prepare(recorder.transcript.language)
+    }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard recorder.phase.isBusy else { return .terminateNow }
@@ -146,13 +141,10 @@ struct RecorderView: View {
             }
 
             if recorder.isRecording {
-                HStack(spacing: 16) {
-                    Button("Notas", systemImage: "note.text") { openWindow(id: "notas") }
-                    if transcript.isActive {
-                        Button("Transcripción", systemImage: "captions.bubble") { openWindow(id: "transcripcion") }
-                    }
+                Button("Notas y transcripción", systemImage: "note.text") {
+                    openWindow(id: RecordingWorkspaceView.windowID)
                 }
-                .buttonStyle(.link)
+                    .buttonStyle(.link)
             } else if recorder.phase == .idle, let file = recorder.lastFile {
                 Button {
                     NSWorkspace.shared.activateFileViewerSelecting([file])
@@ -165,10 +157,7 @@ struct RecorderView: View {
         .padding(24)
         .frame(width: 420)
         .onChange(of: recorder.isRecording) { _, isRecording in
-            if isRecording {
-                if transcript.isActive { openWindow(id: "transcripcion") }
-                openWindow(id: "notas")
-            }
+            if isRecording { openWindow(id: RecordingWorkspaceView.windowID) }
         }
         .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasDisconnectedNotification)
             .receive(on: RunLoop.main)) { notification in

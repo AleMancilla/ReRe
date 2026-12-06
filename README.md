@@ -6,8 +6,8 @@ App de escritorio en Swift y SwiftUI para macOS 15 o posterior. Graba un monitor
 
 1. Abre `Grabadora.app` y pulsa **Grabar**. Elige un monitor completo en el selector de macOS y confirma la selección.
 2. Si macOS te pide permiso para el micrófono, concédelo para incluir tu voz.
-3. En la ventana **Notas de la grabación**, escribe y pulsa **Enter**. La nota se guarda en ese momento con su posición en el video. Si cierras esa ventana, puedes volver a abrirla con **Notas**.
-4. Pulsa **Detener** y espera a que termine de guardar. Abre **Historial**, elige un video y pulsa una nota para saltar a su posición. Puedes ver allí también los videos grabados con versiones anteriores.
+3. En **Notas y transcripción**, elige la pestaña **Notas**, escribe y pulsa **Enter**. La nota se guarda en ese momento con su posición en el video. Durante la grabación puedes volver a abrir esa ventana con **Notas y transcripción**.
+4. Pulsa **Detener**. **Notas y transcripción** se cierra mientras se guarda el video. En **Historial**, elige un video y pulsa una nota para saltar a su posición. Puedes ver allí también los videos grabados con versiones anteriores.
 
 El video se guarda localmente como MP4/H.264, con hasta 1920 × 1080 píxeles y 30 fps. Se conserva la proporción de la pantalla. Los indicadores de audio se activan al recibir datos de cada fuente.
 
@@ -15,9 +15,9 @@ El video se guarda localmente como MP4/H.264, con hasta 1920 × 1080 píxeles y 
 
 ## Transcripción en vivo
 
-En macOS 26 o posterior, selecciona **Español** o **Inglés** en **Transcripción** antes de pulsar **Grabar**. La primera vez, macOS puede necesitar descargar el modelo del idioma. El reconocimiento se ejecuta en el Mac cuando el modelo está disponible.
+En un Mac compatible con macOS 26 o posterior, Grabadora prepara **Español** al abrirse. Puedes elegir **Inglés** o desactivar la transcripción antes de pulsar **Grabar**. La primera vez, macOS puede necesitar descargar el modelo del idioma. El reconocimiento se ejecuta en el Mac cuando el modelo está disponible.
 
-La ventana **Transcripción en vivo** muestra el texto del audio del sistema y del micrófono en frases breves. Las frases preliminares se corrigen a medida que llega más audio. Cada frase confirmada se guarda con su posición en un archivo `.transcript.json` del mismo nombre base que el MP4. En **Historial**, elige **Transcripción** y pulsa una frase para ir a ese momento del video.
+La pestaña **Transcripción** muestra el texto del audio del sistema y del micrófono en frases breves. Las frases preliminares se corrigen a medida que llega más audio. Cada frase confirmada se guarda con su posición en un archivo `.transcript.json` del mismo nombre base que el MP4. En **Historial**, elige **Transcripción** y pulsa una frase para ir a ese momento del video.
 
 ## Informes de reuniones
 
