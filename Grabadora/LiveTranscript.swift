@@ -74,16 +74,18 @@ final class LiveTranscript: ObservableObject {
         }
     }
 
-    func begin(for files: RecordingFiles) -> (any TranscriptCapture)? {
-        confirmed = []
+    func begin(for files: RecordingFiles, offset: TimeInterval, reset: Bool) -> (any TranscriptCapture)? {
+        if reset {
+            confirmed = []
+            storageFailed = false
+        }
         provisional = []
         partial = []
-        storageFailed = false
         guard #available(macOS 26.0, *), let model else { return nil }
         status = nil
         isActive = true
         return LocalSpeechCapture(locale: model.locale, format: model.format,
-                                  receive: { [weak self] result in self?.receive(result, for: files) },
+                                  receive: { [weak self] result in self?.receive(result, for: files, offset: offset) },
                                   reportError: { [weak self] message in self?.status = message })
     }
 
@@ -93,12 +95,12 @@ final class LiveTranscript: ObservableObject {
         partial = []
     }
 
-    private func receive(_ result: SpeechResult, for files: RecordingFiles) {
+    private func receive(_ result: SpeechResult, for files: RecordingFiles, offset: TimeInterval) {
         provisional.removeAll { prior in
             (prior.end > result.start && prior.start < result.end) || prior.start == result.start
         }
         if result.isFinal {
-            confirmed.append(contentsOf: result.lines)
+            confirmed.append(contentsOf: result.lines.map { shifted($0, by: offset) })
             if !result.lines.isEmpty || storageFailed {
                 do {
                     try files.write(confirmed, to: .transcript)
@@ -112,7 +114,11 @@ final class LiveTranscript: ObservableObject {
         } else {
             provisional.append(result)
         }
-        partial = provisional.sorted { $0.start < $1.start }.flatMap(\.lines)
+        partial = provisional.sorted { $0.start < $1.start }.flatMap(\.lines).map { shifted($0, by: offset) }
+    }
+
+    private func shifted(_ entry: TimedText, by offset: TimeInterval) -> TimedText {
+        TimedText(id: entry.id, seconds: entry.seconds + offset, text: entry.text)
     }
 }
 

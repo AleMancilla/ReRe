@@ -8,12 +8,15 @@ struct GrabadoraApp: App {
 
     var body: some Scene {
         Window("Grabadora", id: "grabadora") {
-            RecorderView(recorder: appDelegate.recorder, transcript: appDelegate.recorder.transcript)
+            RecorderView(recorder: appDelegate.recorder, transcript: appDelegate.recorder.transcript,
+                         windows: appDelegate.windows)
+                .background(RecordingWindowRegistration { appDelegate.windows.mainWindow = $0 })
         }
         .windowResizability(.contentSize)
 
         Window("Notas y transcripción", id: RecordingWorkspaceView.windowID) {
             RecordingWorkspaceView(recorder: appDelegate.recorder, transcript: appDelegate.recorder.transcript)
+                .background(RecordingWindowRegistration { appDelegate.windows.workspaceWindow = $0 })
         }
         .defaultSize(width: 480, height: 340)
         .defaultWindowPlacement { _, context in
@@ -26,15 +29,16 @@ struct GrabadoraApp: App {
             HistoryView(recorder: appDelegate.recorder)
         }
         .defaultSize(width: 1120, height: 660)
-
     }
 }
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let recorder = Recorder()
+    lazy var windows = RecordingWindows(recorder: recorder)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        _ = windows
         recorder.transcript.prepare(recorder.transcript.language)
     }
 
@@ -49,7 +53,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if !hasVisibleWindows {
+        if let mainWindow = windows.mainWindow, mainWindow.isMiniaturized {
+            mainWindow.deminiaturize(nil)
+        } else if !hasVisibleWindows {
             sender.windows.first(where: { $0.canBecomeMain })?.makeKeyAndOrderFront(nil)
         }
         return true
@@ -59,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct RecorderView: View {
     @ObservedObject var recorder: Recorder
     @ObservedObject var transcript: LiveTranscript
+    let windows: RecordingWindows
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -67,17 +74,17 @@ struct RecorderView: View {
                 Text("Grabadora de pantalla")
                     .font(.title2.weight(.semibold))
                 Spacer()
-                if case .recording(let start) = recorder.phase {
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                if recorder.phase.showsControls {
+                    TimelineView(.periodic(from: .now, by: 0.5)) { context in
                         Label {
-                            Text(recordingTimestamp(context.date.timeIntervalSince(start)))
+                            Text(recordingTimestamp(recorder.elapsed(at: context.date)))
                                 .monospacedDigit()
                         } icon: {
-                            Image(systemName: "record.circle.fill")
-                                .foregroundStyle(.red)
+                            Image(systemName: recorder.isRecording ? "record.circle.fill" : "pause.circle.fill")
+                                .foregroundStyle(recorder.isRecording ? .red : .orange)
                         }
                         .accessibilityLabel("Tiempo de grabación")
-                        .accessibilityValue(recordingTimestamp(context.date.timeIntervalSince(start)))
+                        .accessibilityValue(recordingTimestamp(recorder.elapsed(at: context.date)))
                     }
                 }
             }
@@ -131,18 +138,22 @@ struct RecorderView: View {
                     progress("Elige una pantalla…")
                 case .preparing:
                     progress("Preparando…")
-                case .recording:
+                case .recording, .paused:
                     Button("Detener", systemImage: "stop.fill") { Task { await recorder.stop() } }
                         .buttonStyle(.borderedProminent)
                         .tint(.red)
+                case .pausing:
+                    progress("Pausando…")
+                case .resuming:
+                    progress("Reanudando…")
                 case .saving:
                     progress("Guardando…")
                 }
             }
 
-            if recorder.isRecording {
+            if recorder.phase.showsControls {
                 Button("Notas y transcripción", systemImage: "note.text") {
-                    openWindow(id: RecordingWorkspaceView.windowID)
+                    windows.openWorkspace(recorder.workspaceTab)
                 }
                     .buttonStyle(.link)
             } else if recorder.phase == .idle, let file = recorder.lastFile {
@@ -156,8 +167,9 @@ struct RecorderView: View {
         }
         .padding(24)
         .frame(width: 420)
-        .onChange(of: recorder.isRecording) { _, isRecording in
-            if isRecording { openWindow(id: RecordingWorkspaceView.windowID) }
+        .onAppear {
+            let open = openWindow
+            windows.openWorkspaceWindow = { open(id: RecordingWorkspaceView.windowID) }
         }
         .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasDisconnectedNotification)
             .receive(on: RunLoop.main)) { notification in
@@ -168,7 +180,7 @@ struct RecorderView: View {
     }
 
     private func audioBadge(_ label: String, icon: String, received: Date?, now: Date) -> some View {
-        let active = recorder.phase.isBusy && received.map { now.timeIntervalSince($0) < 1.5 } == true
+        let active = recorder.isRecording && received.map { now.timeIntervalSince($0) < 1.5 } == true
         return Label {
             Text(label)
         } icon: {

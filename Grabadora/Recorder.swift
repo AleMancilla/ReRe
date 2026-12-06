@@ -6,9 +6,21 @@ import SwiftUI
 @MainActor
 final class Recorder: ObservableObject {
     enum Phase: Equatable {
-        case idle, choosingScreen, preparing, recording(Date), saving
+        case idle, choosingScreen, preparing, recording(Date), pausing, paused, resuming, saving
 
         var isBusy: Bool { self != .idle }
+
+        var showsControls: Bool {
+            switch self {
+            case .recording, .pausing, .paused, .resuming: true
+            default: false
+            }
+        }
+
+        var isRecording: Bool {
+            if case .recording = self { return true }
+            return false
+        }
     }
 
     @Published private(set) var phase: Phase = .idle
@@ -20,35 +32,75 @@ final class Recorder: ObservableObject {
     @Published private(set) var notes: [TimedText] = []
     @Published private(set) var notesError: String?
     @Published var noteDraft = ""
+    @Published var workspaceTab: RecordingWorkspaceTab = .notes
     let transcript = LiveTranscript()
 
-    var isRecording: Bool {
-        if case .recording = phase { return true }
-        return false
-    }
-
-    var canSaveNote: Bool {
-        isRecording && !noteDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
+    var isRecording: Bool { phase.isRecording }
+    var canTakeNotes: Bool { isRecording || phase == .paused }
+    var canSaveNote: Bool { canTakeNotes && !noteDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var canTogglePause: Bool { isRecording || phase == .paused }
 
     let folder = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
         .appendingPathComponent("Movies/Grabadora", isDirectory: true)
 
-    private struct Session {
+    private final class Session {
         let id: UUID
         let stream: SCStream
-        let output: SCRecordingOutput
         let delegate: CaptureDelegate
         let file: URL
+        let staging: URL
         let microphoneID: String
+        var segment: Segment?
+        var completed: [RecordingFragment] = []
+        var segmentNumber = 0
+        var elapsed = CMTime.zero
+        var frozenSeconds: TimeInterval = 0
+        var isFinishingSegment = false
+        var interruption: String?
+
+        init(id: UUID, stream: SCStream, delegate: CaptureDelegate, file: URL, staging: URL, microphoneID: String) {
+            self.id = id
+            self.stream = stream
+            self.delegate = delegate
+            self.file = file
+            self.staging = staging
+            self.microphoneID = microphoneID
+        }
+    }
+
+    private final class Segment {
+        let id: UUID
+        let file: URL
+        let output: SCRecordingOutput
+        let delegate: SegmentDelegate
+        var transcript: (any TranscriptCapture)?
+
+        init(id: UUID, file: URL, output: SCRecordingOutput, delegate: SegmentDelegate) {
+            self.id = id
+            self.file = file
+            self.output = output
+            self.delegate = delegate
+        }
     }
 
     private var session: Session?
-    private var interruption: String?
     private var watchdog: Task<Void, Never>?
-
     private let picker = SCContentSharingPicker.shared
     private var pickerObserver: ScreenPickerObserver?
+
+    func elapsed(at date: Date = .now) -> TimeInterval {
+        guard let session else { return 0 }
+        switch phase {
+        case .recording(let start):
+            let duration = session.segment?.output.recordedDuration.seconds
+            let seconds = duration.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } ?? max(0, date.timeIntervalSince(start))
+            return session.elapsed.seconds + seconds
+        case .pausing, .saving:
+            return session.frozenSeconds
+        default:
+            return session.elapsed.seconds
+        }
+    }
 
     func chooseScreen() {
         guard phase == .idle else { return }
@@ -84,7 +136,6 @@ final class Recorder: ObservableObject {
         phase = .preparing
         lastSystemAudio = nil
         lastMicrophoneAudio = nil
-        interruption = nil
 
         do {
             guard await AVCaptureDevice.requestAccess(for: .audio) else {
@@ -93,23 +144,24 @@ final class Recorder: ObservableObject {
             guard let microphone = AVCaptureDevice.default(for: .audio) else {
                 throw CaptureError.noMicrophone
             }
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.dateFormat = "yyyy-MM-dd HH-mm-ss"
-            let timestamp = formatter.string(from: .now)
-            let file = folder.appendingPathComponent("Grabación \(timestamp)-\(UUID().uuidString.prefix(8)).mp4")
-            let id = UUID()
-            let delegate = CaptureDelegate { [weak self] event in
-                Task { @MainActor in await self?.handle(event, sessionID: id) }
-            }
-
-            let config = SCStreamConfiguration()
             let width = Double(filter.contentRect.width) * Double(filter.pointPixelScale)
             let height = Double(filter.contentRect.height) * Double(filter.pointPixelScale)
             guard width.isFinite, height.isFinite, width > 0, height > 0 else {
                 throw CaptureError.noDisplay
             }
+
+            let id = UUID()
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "yyyy-MM-dd HH-mm-ss"
+            let timestamp = formatter.string(from: .now)
+            let file = folder.appendingPathComponent("Grabación \(timestamp)-\(id.uuidString.prefix(8)).mp4")
+            let staging = folder.appendingPathComponent(".\(id.uuidString)", isDirectory: true)
+            let delegate = CaptureDelegate { [weak self] event in
+                Task { @MainActor in await self?.handleStream(event, sessionID: id) }
+            }
+
+            let config = SCStreamConfiguration()
             let scale = min(1, 1920 / width, 1080 / height)
             config.width = max(2, Int(width * scale) / 2 * 2)
             config.height = max(2, Int(height * scale) / 2 * 2)
@@ -124,41 +176,56 @@ final class Recorder: ObservableObject {
             if transcript.isReady {
                 try stream.addStreamOutput(delegate, type: .screen, sampleHandlerQueue: delegate.audioQueue)
             }
+            try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
 
-            let outputConfig = SCRecordingOutputConfiguration()
-            outputConfig.outputURL = file
-            outputConfig.outputFileType = .mp4
-            outputConfig.videoCodecType = .h264
-            let output = SCRecordingOutput(configuration: outputConfig, delegate: delegate)
-            try stream.addRecordingOutput(output)
-            delegate.transcript = transcript.begin(for: RecordingFiles(video: file))
-            session = Session(id: id, stream: stream, output: output, delegate: delegate, file: file,
-                              microphoneID: microphone.uniqueID)
+            let capture = Session(id: id, stream: stream, delegate: delegate, file: file, staging: staging,
+                                  microphoneID: microphone.uniqueID)
+            session = capture
             activeFile = file
-            do {
-                try await stream.startCapture()
-                if session?.id == id, phase == .preparing {
-                    waitForCallback(id, seconds: 15, context: .preparing)
-                }
-            } catch {
-                if session?.id == id {
-                    await fail(error.localizedDescription)
-                }
+            try attachSegment(to: capture)
+            if let segment = capture.segment {
+                startTranscript(capture, segment: segment, isFirst: true)
             }
+            watchSegment(capture, seconds: 15, failure: "La grabación no llegó a iniciarse.")
+            try await stream.startCapture()
         } catch {
-            message = error.localizedDescription
-            endCapture()
+            if let capture = session {
+                capture.interruption = error.localizedDescription
+                await finishSession(capture)
+            } else if phase == .preparing {
+                message = error.localizedDescription
+                endCapture()
+            }
         }
     }
 
+    private func attachSegment(to capture: Session) throws {
+        let number = capture.segmentNumber + 1
+        let id = UUID()
+        let file = capture.staging.appendingPathComponent("Parte \(number).mp4")
+        let delegate = SegmentDelegate { [weak self, sessionID = capture.id] event in
+            Task { @MainActor in await self?.handleSegment(event, sessionID: sessionID, segmentID: id) }
+        }
+        let config = SCRecordingOutputConfiguration()
+        config.outputURL = file
+        config.outputFileType = .mp4
+        config.videoCodecType = .h264
+        let output = SCRecordingOutput(configuration: config, delegate: delegate)
+        try capture.stream.addRecordingOutput(output)
+        capture.segmentNumber = number
+        capture.segment = Segment(id: id, file: file, output: output, delegate: delegate)
+    }
+
+    private func startTranscript(_ capture: Session, segment: Segment, isFirst: Bool) {
+        segment.transcript = transcript.begin(for: RecordingFiles(video: capture.file),
+                                              offset: capture.elapsed.seconds, reset: isFirst)
+        capture.delegate.setTranscript(segment.transcript)
+    }
+
     func saveNote() {
-        guard case .recording(let start) = phase, let session, canSaveNote else { return }
-        let recordedSeconds = session.output.recordedDuration.seconds
-        let seconds = recordedSeconds.isFinite && recordedSeconds >= 0
-            ? recordedSeconds
-            : max(0, Date.now.timeIntervalSince(start))
-        let note = TimedText(id: UUID(), seconds: max(seconds, notes.last?.seconds ?? 0),
-                                 text: noteDraft.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard let session, canSaveNote else { return }
+        let note = TimedText(id: UUID(), seconds: max(elapsed(), notes.last?.seconds ?? 0),
+                             text: noteDraft.trimmingCharacters(in: .whitespacesAndNewlines))
         let updated = notes + [note]
         do {
             try RecordingFiles(video: session.file).write(updated, to: .notes)
@@ -170,23 +237,52 @@ final class Recorder: ObservableObject {
         }
     }
 
-    func stop() async {
-        guard case .recording = phase, let session else { return }
-        phase = .saving
-        waitForCallback(session.id, seconds: 30, context: .saving)
-        do {
-            try await session.stream.stopCapture()
-        } catch {
-            if self.session?.id == session.id {
-                interruption = "La captura se interrumpió. \(error.localizedDescription)"
+    func togglePause() async {
+        guard let capture = session else { return }
+        if isRecording {
+            await closeSegment(capture, next: .pausing)
+        } else if phase == .paused {
+            phase = .resuming
+            do {
+                try attachSegment(to: capture)
+                watchSegment(capture, seconds: 15, failure: "La grabación no pudo reanudarse.")
+            } catch {
+                message = "No se pudo reanudar. \(error.localizedDescription)"
+                phase = .paused
             }
         }
     }
 
+    func stop() async {
+        guard phase.showsControls, let capture = session else { return }
+        if phase == .pausing {
+            // The previous output is already closing. Its completion will save the session.
+            phase = .saving
+        } else if capture.segment == nil {
+            await finishSession(capture)
+        } else {
+            await closeSegment(capture, next: .saving)
+        }
+    }
+
+    private func closeSegment(_ capture: Session, next: Phase) async {
+        guard let segment = capture.segment else { return }
+        capture.frozenSeconds = elapsed()
+        phase = next
+        do {
+            try capture.stream.removeRecordingOutput(segment.output)
+            capture.delegate.setTranscript(nil)
+            watchSegment(capture, seconds: 20, failure: "Un fragmento no terminó de guardarse.")
+        } catch {
+            capture.interruption = "Se interrumpió la grabación. \(error.localizedDescription)"
+            await finishSession(capture)
+        }
+    }
+
     func microphoneDisconnected(_ device: AVCaptureDevice) {
-        guard device.uniqueID == session?.microphoneID else { return }
-        interruption = "El micrófono se desconectó durante la grabación."
-        message = interruption
+        guard let session, device.uniqueID == session.microphoneID else { return }
+        session.interruption = "El micrófono se desconectó durante la grabación."
+        message = session.interruption
     }
 
     func openFolder() {
@@ -198,53 +294,58 @@ final class Recorder: ObservableObject {
         }
     }
 
-    private func handle(_ event: CaptureDelegate.Event, sessionID: UUID) async {
-        guard let session, session.id == sessionID else { return }
+    private func handleSegment(_ event: SegmentDelegate.Event, sessionID: UUID, segmentID: UUID) async {
+        guard let capture = session, capture.id == sessionID, let segment = capture.segment,
+              segment.id == segmentID else { return }
         switch event {
         case .started:
-            guard phase == .preparing else { return }
+            guard phase == .preparing || phase == .resuming else { return }
             watchdog?.cancel()
-            notes = []
-            notesError = nil
-            noteDraft = ""
+            if phase == .preparing {
+                notes = []
+                notesError = nil
+                noteDraft = ""
+                workspaceTab = .notes
+            } else {
+                startTranscript(capture, segment: segment, isFirst: false)
+            }
             phase = .recording(.now)
         case .finished:
             watchdog?.cancel()
-            let stopStream = phase != .saving
-            phase = .saving
-            self.session = nil
-            // An output can finish independently while the stream is still running.
-            if stopStream {
-                try? await session.stream.stopCapture()
+            if phase != .pausing && phase != .saving {
+                capture.frozenSeconds = elapsed()
+                phase = .saving
             }
-            await session.delegate.finishTranscript()
-            transcript.didFinish()
-            lastFile = session.file
-            let asset = AVURLAsset(url: session.file)
-            do {
-                let video = try await asset.loadTracks(withMediaType: .video)
-                let audio = try await asset.loadTracks(withMediaType: .audio)
-                if video.isEmpty {
-                    interruption = "El archivo guardado no contiene una pista de video."
-                } else if audio.isEmpty {
-                    interruption = "El archivo guardado no contiene una pista de audio."
-                } else if lastMicrophoneAudio == nil {
-                    interruption = "Se guardó el archivo, pero no se detectó audio del micrófono."
-                } else if lastSystemAudio == nil && interruption == nil {
-                    interruption = "Se guardó el archivo. No se detectó audio del sistema."
-                }
-            } catch {
-                interruption = "Se guardó el archivo, pero no se pudo comprobar su contenido."
+            capture.segment = nil
+            capture.isFinishingSegment = true
+            capture.delegate.setTranscript(nil)
+            await completeSegment(segment, in: capture)
+            capture.isFinishingSegment = false
+            if phase == .pausing {
+                phase = .paused
+            } else {
+                await finishSession(capture)
             }
-            message = interruption
-            endCapture()
         case .failed(let detail):
-            await fail(detail)
+            capture.interruption = detail
+            await finishSession(capture)
+        }
+    }
+
+    private func handleStream(_ event: CaptureDelegate.Event, sessionID: UUID) async {
+        guard let capture = session, capture.id == sessionID else { return }
+        switch event {
         case .interrupted(let detail):
+            capture.frozenSeconds = elapsed()
+            capture.interruption = "La captura se interrumpió. \(detail)"
             phase = .saving
-            interruption = "La captura se interrumpió. \(detail)"
-            waitForCallback(sessionID, seconds: 5, context: .saving)
+            if capture.segment != nil {
+                watchSegment(capture, seconds: 5, failure: capture.interruption ?? detail)
+            } else if !capture.isFinishingSegment {
+                await finishSession(capture)
+            }
         case .audio(let source, let date):
+            guard isRecording else { return }
             switch source {
             case .system: lastSystemAudio = date
             case .microphone: lastMicrophoneAudio = date
@@ -252,36 +353,82 @@ final class Recorder: ObservableObject {
         }
     }
 
-    private func waitForCallback(_ id: UUID, seconds: Int, context: Phase) {
+    private func watchSegment(_ capture: Session, seconds: Int, failure: String) {
         watchdog?.cancel()
+        let sessionID = capture.id
+        let segmentID = capture.segment?.id
         watchdog = Task { [weak self] in
             do {
                 try await Task.sleep(for: .seconds(seconds))
-            } catch {
-                return
-            }
-            guard let self, self.session?.id == id, self.phase == context else { return }
-            await self.fail(self.interruption ?? (context == .preparing
-                ? "La grabación no llegó a iniciarse."
-                : "La grabación no terminó de guardarse."))
+            } catch { return }
+            guard let self, let current = self.session, current.id == sessionID,
+                  current.segment?.id == segmentID else { return }
+            current.interruption = current.interruption ?? failure
+            await self.finishSession(current)
         }
     }
 
-    private func fail(_ detail: String) async {
-        guard let session else { return }
-        // Detach before stopping so callbacks from this stream cannot affect the next recording.
-        self.session = nil
+    private func completeSegment(_ segment: Segment, in capture: Session) async {
+        await segment.transcript?.finish(on: capture.delegate.audioQueue)
+        transcript.didFinish()
+        if let fragment = await RecordingFragment.open(segment.file) {
+            capture.elapsed = capture.elapsed + fragment.duration
+            capture.completed.append(fragment)
+        } else if segment.output.recordedFileSize > 0 {
+            capture.interruption = capture.interruption ?? "Un fragmento de la grabación no se pudo leer."
+        }
+    }
+
+    private func finishSession(_ capture: Session) async {
+        guard session === capture else { return }
+        session = nil
         watchdog?.cancel()
         phase = .saving
-        try? await session.stream.stopCapture()
-        await session.delegate.finishTranscript()
-        transcript.didFinish()
-        message = detail
-        if FileManager.default.fileExists(atPath: session.file.path) {
-            lastFile = session.file
-            message = "\(detail) Es posible que el archivo de esta sesión esté incompleto."
+        capture.delegate.setTranscript(nil)
+        try? await capture.stream.stopCapture()
+        if let segment = capture.segment {
+            await completeSegment(segment, in: capture)
+        }
+        do {
+            try await RecordingFragment.save(capture.completed, staging: capture.staging, to: capture.file)
+            lastFile = capture.file
+            // Only discard input fragments after a playable final file has been published.
+            if capture.completed.count == capture.segmentNumber || capture.interruption == nil {
+                try? FileManager.default.removeItem(at: capture.staging)
+            }
+            message = capture.interruption
+            if capture.completed.count < capture.segmentNumber, capture.interruption != nil {
+                message = recoveryMessage(capture)
+            } else if !capture.completed.contains(where: \.hasAudio) && message == nil {
+                message = "El video guardado no contiene una pista de audio."
+            } else if lastMicrophoneAudio == nil && message == nil {
+                message = "Se guardó el video, pero no se detectó audio del micrófono."
+            } else if lastSystemAudio == nil && message == nil {
+                message = "Se guardó el video. No se detectó audio del sistema."
+            }
+        } catch {
+            capture.interruption = capture.interruption ?? error.localizedDescription
+            message = recoveryMessage(capture)
         }
         endCapture()
+    }
+
+    private func recoveryMessage(_ capture: Session) -> String {
+        let detail = capture.interruption ?? "No se pudo terminar la grabación."
+        guard let entries = try? FileManager.default.contentsOfDirectory(at: capture.staging,
+                                                                       includingPropertiesForKeys: nil),
+              !entries.isEmpty else {
+            try? FileManager.default.removeItem(at: capture.staging)
+            return detail
+        }
+        let recovery = folder.appendingPathComponent("Fragmentos - \(capture.file.deletingPathExtension().lastPathComponent)",
+                                                     isDirectory: true)
+        do {
+            try FileManager.default.moveItem(at: capture.staging, to: recovery)
+            return "\(detail) Las partes recuperables están en «\(recovery.lastPathComponent)»."
+        } catch {
+            return "\(detail) Las partes recuperables están en la carpeta oculta \(capture.staging.lastPathComponent)."
+        }
     }
 
     private func endCapture() {
@@ -294,7 +441,6 @@ final class Recorder: ObservableObject {
         phase = .idle
     }
 }
-
 private final class ScreenPickerObserver: NSObject, SCContentSharingPickerObserver {
     enum Selection {
         case selected(SCContentFilter), cancelled, failed(String)
@@ -336,17 +482,13 @@ private enum CaptureError: LocalizedError {
     }
 }
 
-private final class CaptureDelegate: NSObject, SCRecordingOutputDelegate, SCStreamDelegate, SCStreamOutput {
-    enum AudioSource: Hashable, Sendable { case system, microphone }
+
+private final class SegmentDelegate: NSObject, SCRecordingOutputDelegate {
     enum Event: Sendable {
-        case started, finished, failed(String), interrupted(String), audio(AudioSource, Date)
+        case started, finished, failed(String)
     }
 
-    let audioQueue = DispatchQueue(label: "grabadora.audio-indicators")
-    // Set before startCapture, then read only to forward audio until the capture ends.
-    var transcript: (any TranscriptCapture)?
     private let send: @Sendable (Event) -> Void
-    private var lastUpdate: [AudioSource: Date] = [:]
 
     init(send: @escaping @Sendable (Event) -> Void) {
         self.send = send
@@ -362,6 +504,24 @@ private final class CaptureDelegate: NSObject, SCRecordingOutputDelegate, SCStre
 
     func recordingOutput(_ recordingOutput: SCRecordingOutput, didFailWithError error: Error) {
         send(.failed(error.localizedDescription))
+    }
+}
+
+private final class CaptureDelegate: NSObject, SCStreamDelegate, SCStreamOutput {
+    enum AudioSource: Hashable, Sendable { case system, microphone }
+    enum Event: Sendable { case interrupted(String), audio(AudioSource, Date) }
+
+    let audioQueue = DispatchQueue(label: "grabadora.audio-indicators")
+    private var transcript: (any TranscriptCapture)?
+    private var lastUpdate: [AudioSource: Date] = [:]
+    private let send: @Sendable (Event) -> Void
+
+    init(send: @escaping @Sendable (Event) -> Void) {
+        self.send = send
+    }
+
+    func setTranscript(_ transcript: (any TranscriptCapture)?) {
+        audioQueue.async { self.transcript = transcript }
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
@@ -383,9 +543,5 @@ private final class CaptureDelegate: NSObject, SCRecordingOutputDelegate, SCStre
         if let previous = lastUpdate[source], now.timeIntervalSince(previous) < 0.5 { return }
         lastUpdate[source] = now
         send(.audio(source, now))
-    }
-
-    func finishTranscript() async {
-        await transcript?.finish(on: audioQueue)
     }
 }

@@ -6,8 +6,11 @@ App de escritorio en Swift y SwiftUI para macOS 15 o posterior. Graba un monitor
 
 1. Abre `Grabadora.app` y pulsa **Grabar**. Elige un monitor completo en el selector de macOS y confirma la selección.
 2. Si macOS te pide permiso para el micrófono, concédelo para incluir tu voz.
-3. En **Notas y transcripción**, elige la pestaña **Notas**, escribe y pulsa **Enter**. La nota se guarda en ese momento con su posición en el video. Durante la grabación puedes volver a abrir esa ventana con **Notas y transcripción**.
-4. Pulsa **Detener**. **Notas y transcripción** se cierra mientras se guarda el video. En **Historial**, elige un video y pulsa una nota para saltar a su posición. Puedes ver allí también los videos grabados con versiones anteriores.
+3. Al iniciar la captura, Grabadora minimiza sus ventanas de grabación y muestra un control flotante. Arrástralo por el agarre de la izquierda para colocarlo donde quieras. Los iconos abren **Notas** o **Transcripción** en la misma ventana.
+4. Pulsa **Pausar** y **Reanudar** en el control flotante cuando lo necesites. Lo ocurrido durante la pausa queda fuera del MP4 y de la transcripción. Las marcas de tiempo siguen la línea de tiempo del video guardado.
+5. Pulsa **Detener**. El control flotante desaparece, **Notas y transcripción** se cierra y Grabadora vuelve a mostrarse mientras guarda el video. En **Historial**, elige un video y pulsa una nota para saltar a su posición.
+
+En la pestaña **Notas**, escribe y pulsa **Enter** para guardar la nota con su posición. Si el control flotante o la ventana de notas están sobre el monitor capturado, pueden verse en el video.
 
 El video se guarda localmente como MP4/H.264, con hasta 1920 × 1080 píxeles y 30 fps. Se conserva la proporción de la pantalla. Los indicadores de audio se activan al recibir datos de cada fuente.
 

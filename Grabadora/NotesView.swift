@@ -1,22 +1,20 @@
 import SwiftUI
 
+enum RecordingWorkspaceTab: String, CaseIterable {
+    case notes = "Notas"
+    case transcript = "Transcripción"
+}
+
 struct RecordingWorkspaceView: View {
     static let windowID = "notas"
 
-    private enum Tab: String, CaseIterable {
-        case notes = "Notas"
-        case transcript = "Transcripción"
-    }
-
     @ObservedObject var recorder: Recorder
     let transcript: LiveTranscript
-    @SceneStorage("liveRecordingTab") private var tab: Tab = .notes
-    @Environment(\.dismissWindow) private var dismissWindow
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Contenido de la grabación en vivo", selection: $tab) {
-                ForEach(Tab.allCases, id: \.self) { tab in
+            Picker("Contenido de la grabación en vivo", selection: $recorder.workspaceTab) {
+                ForEach(RecordingWorkspaceTab.allCases, id: \.self) { tab in
                     Text(tab.rawValue).tag(tab)
                 }
             }
@@ -25,16 +23,11 @@ struct RecordingWorkspaceView: View {
             .padding(.horizontal, 16)
             .padding(.top, 12)
 
-            switch tab {
+            switch recorder.workspaceTab {
             case .notes:
                 NotesView(recorder: recorder)
             case .transcript:
                 TranscriptView(transcript: transcript)
-            }
-        }
-        .onChange(of: recorder.isRecording) { wasRecording, isRecording in
-            if wasRecording && !isRecording {
-                dismissWindow(id: Self.windowID)
             }
         }
     }
@@ -46,7 +39,7 @@ struct NotesView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if !recorder.isRecording {
+            if !recorder.canTakeNotes {
                 Text("Las notas se agregan durante la grabación.")
                     .foregroundStyle(.secondary)
             }
@@ -81,7 +74,7 @@ struct NotesView: View {
 
             HStack {
                 TextField("Escribe una nota y pulsa Enter", text: $recorder.noteDraft)
-                    .disabled(!recorder.isRecording)
+                    .disabled(!recorder.canTakeNotes)
                     .focused($editorFocused)
                     .onSubmit(save)
                 Button("Guardar", action: save)
@@ -90,14 +83,14 @@ struct NotesView: View {
         }
         .padding(16)
         .frame(minWidth: 360, minHeight: 220)
-        .onChange(of: recorder.isRecording, initial: true) { _, isRecording in
-            editorFocused = isRecording
+        .onChange(of: recorder.canTakeNotes, initial: true) { _, canTakeNotes in
+            editorFocused = canTakeNotes
         }
     }
 
     private func save() {
         recorder.saveNote()
-        editorFocused = recorder.isRecording
+        editorFocused = recorder.canTakeNotes
     }
 }
 
