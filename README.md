@@ -1,6 +1,39 @@
-# ReRe
+![ReRe. Graba, transcribe y resume tus reuniones.](docs/imagenes/portada.jpg)
 
-ReRe (RecResume) es una app de escritorio para grabar, transcribir y resumir reuniones de trabajo en el Mac. Vincula las notas, la transcripción y las fuentes del informe a la línea de tiempo del video, para que puedas volver al momento en que se discutió una decisión o se acordó una tarea.
+<p align="center"><strong>macOS 15+</strong> · Apple Silicon e Intel · Swift y SwiftUI</p>
+
+<p align="center"><a href="#demostración">Ver demostración</a> · <a href="#instalación">Instalar</a> · <a href="#compilar">Compilar desde el código</a></p>
+
+**ReRe (RecResume)** es una app para revisar reuniones de trabajo en el Mac. Una nota escrita durante una daily, una frase de la transcripción o una fuente del informe te llevan al momento del video en el que el equipo discutió una decisión o acordó una tarea.
+
+## Funciones
+
+- **Graba la pantalla, el audio del sistema y el micrófono** con un control flotante para pausar, reanudar o detener la captura.
+- **Toma notas y sigue la transcripción en vivo** en dos pestañas de la misma ventana. Las notas y las frases confirmadas se guardan con sus marcas de tiempo.
+- **Encuentra una conversación en el historial** buscando palabras en las notas, la transcripción o el informe. Puedes renombrar tus reuniones y reproducir el video junto al contenido.
+- **Genera informes con IA local** a partir de las notas y la transcripción. Revisa avances, bloqueos, acuerdos y tareas con sus fuentes, y copia el borrador en Markdown.
+
+## Demostración
+
+Estas imágenes simulan el flujo de ReRe con una reunión ficticia sobre un prototipo.
+
+### Graba y toma notas
+
+Abre **Notas** desde el control flotante y pulsa **Enter** para marcar un punto de la reunión mientras grabas.
+
+![Ventana de Notas y transcripción con tres notas cronometradas y el control flotante de grabación.](docs/imagenes/grabacion-y-notas.jpg)
+
+### Encuentra el momento en el video
+
+Desde el historial, pulsa una frase de la transcripción para saltar a su marca de tiempo. En este ejemplo, **03:40** lleva al punto en que se asignó la revisión del formulario.
+
+![Video del prototipo pausado en 03:40 junto a la frase seleccionada en Transcripción.](docs/imagenes/historial-y-transcripcion.jpg)
+
+### Revisa el informe y sus fuentes
+
+El informe **Daily** reúne los avances, los acuerdos y las tareas. Abre **Fuentes** junto a una tarea para ver la cita y volver a ese momento del video.
+
+![Informe de una daily con avances, acuerdos y una tarea asignada a Ana cuya fuente enlaza al minuto 03:40.](docs/imagenes/informe-y-fuentes.jpg)
 
 ## Para quién sirve
 
@@ -16,6 +49,12 @@ ReRe (RecResume) es una app de escritorio para grabar, transcribir y resumir reu
 - **Grabación, notas e historial** en macOS 15 o posterior. La captura usa el selector de pantalla de macOS y requiere acceso al micrófono.
 - **Transcripción en vivo** en un Mac compatible con macOS 26 o posterior. El reconocimiento usa el modelo de idioma de macOS.
 - **Informes con IA** con Ollama en ejecución y al menos uno de los modelos Qwen3.5 4B o 9B descargado. Los modelos pueden requerir conexión para la descarga inicial. [Descargar Ollama para macOS](https://ollama.com/download/mac)
+
+## Instalación
+
+Si descargaste el ZIP de ReRe, descomprímelo y mueve `ReRe.app` a **Aplicaciones**. También puedes [compilar desde el código](#compilar).
+
+Para generar informes, instala y abre Ollama. Después, entra a **Historial → Informe** y pulsa **Descargar modelo** en la pestaña de Qwen que quieras usar. La grabación, las notas y la transcripción funcionan por separado.
 
 ## Uso
 
@@ -86,3 +125,7 @@ xcodebuild -project Grabadora.xcodeproj -scheme ReRe \
 ```
 
 El paquete universal para Apple Silicon e Intel queda en `.build/Build/Products/Release/ReRe.app`.
+
+## Contribuir
+
+Para reportar un problema, abre un *issue* con la versión de macOS, el comportamiento que observaste y los pasos para reproducirlo. Usa una grabación de ejemplo si necesitas adjuntar material. Para proponer una mejora, abre un *pull request* y describe el cambio y cómo lo probaste.
